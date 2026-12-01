@@ -15,6 +15,7 @@ final class InputDevicePreview: @unchecked Sendable {
         case outputBinding(Error)
         case invalidFormat
         case engineStart(Error)
+        case meterRecoveryFailed(listening: Error, meter: Error)
 
         var errorDescription: String? {
             switch self {
@@ -28,6 +29,9 @@ final class InputDevicePreview: @unchecked Sendable {
                 return "Microphone has no usable preview format"
             case .engineStart(let error):
                 return "Cannot start live listening: \(error.localizedDescription)"
+            case .meterRecoveryFailed(let listening, let meter):
+                return "Listening failed (\(listening.localizedDescription)), and "
+                    + "the level meter could not restart (\(meter.localizedDescription))"
             }
         }
     }
@@ -43,6 +47,8 @@ final class InputDevicePreview: @unchecked Sendable {
         if let meter { return meter.peak }
         return level.withLock { $0 }
     }
+
+    var isMetering: Bool { meter != nil || engine != nil }
 
     static func needsExplicitBinding(_ requested: AudioObjectID,
                                      defaultDevice: AudioObjectID?) -> Bool {
@@ -83,7 +89,12 @@ final class InputDevicePreview: @unchecked Sendable {
             listening = true
         } catch {
             let original = error
-            try? startMeter()
+            do {
+                try startMeter()
+            } catch {
+                throw PreviewError.meterRecoveryFailed(
+                    listening: original, meter: error)
+            }
             throw original
         }
     }
