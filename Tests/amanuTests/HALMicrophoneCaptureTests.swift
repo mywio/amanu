@@ -38,6 +38,24 @@ struct HALMicrophoneCaptureTests {
             from: native, existingSampleRate: 0) == nil)
     }
 
+    @Test("A HAL input with no callbacks is restarted, even if the previous route had data")
+    func detectsHALStall() {
+        let start = Date(timeIntervalSince1970: 100)
+        let lastOnOlderRoute = Date(timeIntervalSince1970: 90)
+        #expect(!MicRecorder.halStreamStalled(
+            attachedAt: start, lastBufferAt: nil,
+            now: start.addingTimeInterval(15)))
+        #expect(MicRecorder.halStreamStalled(
+            attachedAt: start, lastBufferAt: nil,
+            now: start.addingTimeInterval(21)))
+        #expect(!MicRecorder.halStreamStalled(
+            attachedAt: start, lastBufferAt: lastOnOlderRoute,
+            now: start.addingTimeInterval(15)))
+        #expect(!MicRecorder.halStreamStalled(
+            attachedAt: start, lastBufferAt: start.addingTimeInterval(18),
+            now: start.addingTimeInterval(25)))
+    }
+
     @Test("A native 48 kHz stereo stream can be downmixed into mono PCM")
     func coreAudioDownmix() throws {
         let native = try #require(AVAudioFormat(
