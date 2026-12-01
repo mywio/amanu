@@ -8,7 +8,9 @@ import CoreAudio
 @MainActor
 final class AudioDevicesPane: NSObject {
     let view: NSView
-    private let form = NSStackView()
+    // The scroll document must be flipped: ordinary NSStackView has its
+    // origin at the bottom, leaving a large empty area above short forms.
+    private let form = FlippedStackView()
     private let toggleMetersButton = NSButton()
     private var inputs: [AudioDevices.Descriptor] = []
     private var outputs: [AudioDevices.Descriptor] = []
@@ -29,7 +31,8 @@ final class AudioDevicesPane: NSObject {
     override init() {
         form.orientation = .vertical
         form.alignment = .leading
-        form.spacing = 15
+        form.spacing = 14
+        form.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 20, right: 20)
         view = SetupLayout.scroller(around: form)
         super.init()
         toggleMetersButton.title = "Start live meters"
@@ -67,14 +70,11 @@ final class AudioDevicesPane: NSObject {
         for (index, device) in outputs.enumerated() {
             form.addArrangedSubview(outputRow(device, index: index))
         }
-        form.addArrangedSubview(SetupLayout.detail(
-            "Exclude blocks a device in MyWio across restarts, not system-wide. Preview audio is never recorded. Listening is off until you explicitly enable it; use headphones to prevent feedback.",
-            lines: 4))
         if wasRunning { startMeters() }
     }
 
     private func header() -> NSView {
-        let title = SetupLayout.title("MyWio audio routing")
+        let title = SetupLayout.title("Audio routing")
         title.font = .systemFont(ofSize: 16, weight: .semibold)
         let refresh = NSButton(
             title: "Refresh devices", target: self, action: #selector(refreshClicked(_:)))
@@ -101,7 +101,7 @@ final class AudioDevicesPane: NSObject {
         let name = SetupLayout.title(device.name)
         name.lineBreakMode = .byTruncatingMiddle
         name.toolTip = device.uid
-        name.widthAnchor.constraint(equalToConstant: 145).isActive = true
+        name.widthAnchor.constraint(equalToConstant: 220).isActive = true
 
         let meter = NSLevelIndicator()
         meter.levelIndicatorStyle = .continuousCapacity
@@ -110,7 +110,7 @@ final class AudioDevicesPane: NSObject {
         meter.warningValue = 0.65
         meter.criticalValue = 0.9
         meter.doubleValue = 0
-        meter.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        meter.widthAnchor.constraint(equalToConstant: 140).isActive = true
         meters[device.uid] = meter
 
         let choose = NSButton(title: preferred ? "Preferred" : "Prefer", target: self,
