@@ -52,6 +52,12 @@ struct MyWioAudioPolicyTests {
             callAppInputs: [builtIn], default: builtIn,
             preferred: nil, allowed: []) == nil)
     }
+    @Test("Preview never explicitly rebinds the system default audio device")
+    func monitoringDefaultDevicesDoNotRequireRebinding() {
+        #expect(!InputDevicePreview.needsExplicitBinding(42, defaultDevice: 42))
+        #expect(InputDevicePreview.needsExplicitBinding(42, defaultDevice: 99))
+    }
+
     @Test("Internal Core Audio routing aggregates are not presented as devices")
     func internalAggregatesAreHidden() {
         #expect(AudioDevices.isInternalRoutingDevice(name: "CADefaultDeviceAggregate-15022-0"))
