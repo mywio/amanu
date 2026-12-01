@@ -32,6 +32,8 @@ final class MicRecorder: @unchecked Sendable {
         case formatUnsupported(AVAudioFormat)
         case noAvailableMicrophone
         case deviceSelectionFailed(String, Error)
+        case voiceProcessingUnavailable(Error)
+        case rawInputFormatUnstable(hardware: AVAudioFormat, output: AVAudioFormat)
 
         var description: String {
             switch self {
@@ -43,6 +45,11 @@ final class MicRecorder: @unchecked Sendable {
             case .deviceSelectionFailed(let name, let error):
                 return "cannot open \(name) for recording (\(error)). "
                     + "Try choosing that microphone in macOS System Settings → Sound → Input."
+            case .voiceProcessingUnavailable(let error):
+                return "voice processing could not start: \(error)"
+            case .rawInputFormatUnstable(let hardware, let output):
+                return "microphone audio route has inconsistent formats: hardware \(hardware), "
+                    + "engine \(output). Try matching the macOS default input and restart."
             }
         }
     }
@@ -404,8 +411,7 @@ final class MicRecorder: @unchecked Sendable {
         let input = engine.inputNode
         try bindInputDevice(of: input)
 
-        var voice = voiceProcessing
-        if voice {
+        if voiceProcessing {
             do {
                 try input.setVoiceProcessingEnabled(true)
                 // The live voice unit makes macOS treat the session like a
@@ -414,10 +420,33 @@ final class MicRecorder: @unchecked Sendable {
                 input.voiceProcessingOtherAudioDuckingConfiguration =
                     .init(enableAdvancedDucking: false, duckingLevel: .min)
             } catch {
+                // A failed VoiceProcessingIO reconfiguration can leave the
+                // *same* input node with a stale 16 kHz client bus, while its
+                // hardware is actually at 48 kHz. Installing a raw tap on
+                // that mutated engine raises an ObjC NSException (not caught
+                // by Swift do/catch). The outer fallback MUST build a new,
+                // raw-only engine instead of continuing on this one.
                 FileHandle.standardError.write(Data(
-                    "warning: mic voice processing unavailable (\(error)) — recording raw mic\n".utf8
+                    "mic: voice processing failed (\(error)); retrying with a fresh raw engine\n".utf8
                 ))
-                voice = false
+                throw RecorderError.voiceProcessingUnavailable(error)
+            }
+        }
+
+        // The raw input tap cannot negotiate a format on behalf of hardware.
+        // Apple's AVAudioInputNode requires the output bus to match the
+        // hardware's input stream. Query both after the requested device has
+        // been bound and any voice-processing change has settled.
+        if !voiceProcessing {
+            engine.prepare()
+            let hardware = input.inputFormat(forBus: 0)
+            let output = input.outputFormat(forBus: 0)
+            FileHandle.standardError.write(Data(
+                "mic: raw input formats: hardware=\(hardware) output=\(output)\n".utf8
+            ))
+            guard Self.canInstallRawTap(hardware: hardware, output: output) else {
+                throw RecorderError.rawInputFormatUnstable(
+                    hardware: hardware, output: output)
             }
         }
         let inputFormat = input.outputFormat(forBus: 0)
@@ -443,7 +472,7 @@ final class MicRecorder: @unchecked Sendable {
             throw RecorderError.formatUnsupported(inputFormat)
         }
 
-        if voice {
+        if voiceProcessing {
             // Complete the duplex graph: VoiceProcessingIO must render to an
             // output device or the input side never produces audio. The mixer
             // has no sources — nothing is monitored or played — its connection
@@ -571,8 +600,21 @@ final class MicRecorder: @unchecked Sendable {
         liveAudio.forward(outgoing)
     }
 
-    /// Raw path: tap at the device's native format and downmix to mono. Same
-    /// sample rate on both sides, so the one-shot convert applies.
+    /// Never install a raw tap when an input's client and hardware formats
+    /// are different. A mismatch at installTap raises an uncaught ObjC
+    /// exception and strands an in-progress session manifest.
+    static func canInstallRawTap(
+        hardware: AVAudioFormat, output: AVAudioFormat
+    ) -> Bool {
+        hardware.sampleRate > 0 && output.sampleRate > 0
+            && hardware.channelCount > 0 && output.channelCount > 0
+            && hardware.sampleRate == output.sampleRate
+            && hardware.channelCount == output.channelCount
+    }
+
+    /// Raw path: tap at the device's native format and downmix to mono.
+    /// The callback also resamples if an existing recording has a different
+    /// fixed file rate after a device switch.
     private func installRawTap(
         on input: AVAudioInputNode,
         inputFormat: AVAudioFormat,
@@ -583,7 +625,9 @@ final class MicRecorder: @unchecked Sendable {
         }
         let sameRate = inputFormat.sampleRate == monoFormat.sampleRate
         let ratio = monoFormat.sampleRate / inputFormat.sampleRate
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
+        // Do not force a stale snapshot onto the input bus. Core Audio must
+        // use its currently negotiated native input format.
+        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
             guard let self, let writer = self.writer else { return }
             if self.firstBufferAt == nil { self.firstBufferAt = Date() }
             self.lastBufferAt = Date()
