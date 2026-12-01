@@ -721,8 +721,12 @@ final class MicRecorder: @unchecked Sendable {
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
+        // Core Audio delivers this callback on the main dispatch queue
+        // registered below. Do not dispatch self again: in Swift 6 the
+        // nested main-actor closure transfers a task-isolated capture and
+        // fails strict concurrency checking.
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            DispatchQueue.main.async { self?.checkRoute() }
+            self?.checkRoute()
         }
         let status = AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main, listener
