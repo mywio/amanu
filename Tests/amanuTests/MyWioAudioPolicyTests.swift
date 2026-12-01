@@ -52,4 +52,15 @@ struct MyWioAudioPolicyTests {
             callAppInputs: [builtIn], default: builtIn,
             preferred: nil, allowed: []) == nil)
     }
+    @Test("Internal Core Audio routing aggregates are not presented as devices")
+    func internalAggregatesAreHidden() {
+        #expect(AudioDevices.isInternalRoutingDevice(name: "CADefaultDeviceAggregate-15022-0"))
+        #expect(AudioDevices.isInternalRoutingDevice(name: "VPAUAggregateAudioDevice-0x1234"))
+        #expect(AudioDevices.isInternalRoutingDevice(name: "amanu-tap"))
+        #expect(AudioDevices.isInternalRoutingDevice(name: "amanu-spike-tap"))
+        #expect(!AudioDevices.isInternalRoutingDevice(name: "USB Headset"))
+        #expect(!AudioDevices.isInternalRoutingDevice(name: "BlackHole 2ch"))
+        #expect(!AudioDevices.isInternalRoutingDevice(name: "Aggregate Device"))
+    }
+
 }
