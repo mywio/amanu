@@ -104,6 +104,9 @@ final class HALMicrophoneCapture: @unchecked Sendable {
         // PCM file: a callback must never write after the file is released.
         AudioDeviceStop(deviceID, procID)
         AudioDeviceDestroyIOProcID(deviceID, procID)
+        // The HAL may have scheduled its last callback before Stop returned.
+        // Drain our serial callback queue before the owner closes the file.
+        queue.sync {}
         self.procID = nil
     }
 
@@ -203,10 +206,8 @@ final class HALMicrophoneCapture: @unchecked Sendable {
         var bytes: UInt32 = 0
         let streamsSizeStatus = AudioObjectGetPropertyDataSize(
             device, &streamsAddress, 0, nil, &bytes)
-        if streamsSizeStatus == noErr {
-            guard bytes >= UInt32(MemoryLayout<AudioObjectID>.size) else {
-                throw Failure.noInputStreams
-            }
+        if streamsSizeStatus == noErr,
+           bytes >= UInt32(MemoryLayout<AudioObjectID>.size) {
             var streams = [AudioObjectID](
                 repeating: 0,
                 count: Int(bytes) / MemoryLayout<AudioObjectID>.size
