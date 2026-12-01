@@ -31,13 +31,18 @@ final class MicRecorder: @unchecked Sendable {
         case fileCreationFailed(Error)
         case formatUnsupported(AVAudioFormat)
         case noAvailableMicrophone
+        case deviceSelectionFailed(String, Error)
 
         var description: String {
             switch self {
             case .engineStartFailed(let e): return "mic engine start failed: \(e)"
             case .fileCreationFailed(let e): return "mic file creation failed: \(e)"
             case .formatUnsupported(let f): return "can't downmix mic format \(f)"
-            case .noAvailableMicrophone: return "no allowed microphone: select an enabled input in Audio Devices"
+            case .noAvailableMicrophone:
+                return "no allowed microphone: select an enabled input in Audio Devices"
+            case .deviceSelectionFailed(let name, let error):
+                return "cannot open \(name) for recording (\(error)). "
+                    + "Try choosing that microphone in macOS System Settings → Sound → Input."
             }
         }
     }
@@ -661,14 +666,23 @@ final class MicRecorder: @unchecked Sendable {
                 "mic: recording \(AudioDevices.name(of: wanted) ?? "?") (MyWio route)\n".utf8
             ))
         } catch {
+            let requestedError = error
             refused.refuse(wanted, at: Date())
             // The system's default can only be used if it is not excluded.
             // Otherwise try another allowed device; never retreat to the
             // microphone that the user has explicitly blocked.
             let alternative = AudioDevices.allowedInput(excluding: [wanted])
-            guard let alternative else { throw error }
+            guard let alternative else {
+                throw RecorderError.deviceSelectionFailed(
+                    AudioDevices.name(of: wanted) ?? "microphone \(wanted)", requestedError)
+            }
             if alternative != systemDefault {
-                try input.auAudioUnit.setDeviceID(alternative)
+                do {
+                    try input.auAudioUnit.setDeviceID(alternative)
+                } catch {
+                    throw RecorderError.deviceSelectionFailed(
+                        AudioDevices.name(of: alternative) ?? "microphone \(alternative)", error)
+                }
             }
             boundDevice = alternative
             boundChosenDevice = alternative != systemDefault
