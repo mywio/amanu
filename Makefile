@@ -208,6 +208,11 @@ app: build $(ICON)
 		--entitlements $(SIGN_ENTITLEMENTS) \
 		--timestamp=none $(APP)
 	@codesign --verify --strict --verbose=2 $(APP)
+	@# Signature verification alone cannot detect hardened-runtime library
+	@# validation failures. --help exits before any recording or TCC access,
+	@# but causes dyld to load the exact frameworks the real app will use.
+	@$(APP)/Contents/MacOS/$(APP_NAME) --help >/dev/null \
+		|| (echo "Amanu failed its startup link/signed-framework smoke test" >&2; exit 1)
 	@# A missing slice is invisible until someone on the wrong Mac opens the
 	@# disk image, so fail here instead.
 	@lipo -archs $(APP)/Contents/MacOS/$(APP_NAME) | grep -q x86_64 \
