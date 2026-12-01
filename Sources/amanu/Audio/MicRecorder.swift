@@ -355,10 +355,9 @@ final class MicRecorder: @unchecked Sendable {
                lastBufferAt: lastBufferAt,
                now: Date()
            ) {
-            FileHandle.standardError.write(Data(
-                "mic HAL: device \(halCapture.deviceID) stopped delivering buffers; "
-                    .appending("reopening the microphone route\n").utf8
-            ))
+            let warning = "mic HAL: device \(halCapture.deviceID) stopped delivering buffers; "
+                + "reopening the microphone route\n"
+            FileHandle.standardError.write(Data(warning.utf8))
             refused.refuse(halCapture.deviceID, at: Date())
             restartPending = true
             restartCapture()
