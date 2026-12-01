@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreAudio
 import Foundation
 import Testing
@@ -46,4 +47,23 @@ struct MicRouteTests {
     @Test func withoutAnyAnswerTheEngineIsLeftAlone() {
         #expect(MicRoute.choose(callAppInputs: [], default: nil) == nil)
     }
+    /// AVAudioInputNode cannot resample its hardware stream. A raw tap
+    /// using a stale 16 kHz output format while hardware is at 48 kHz raises
+    /// an Objective-C exception; it cannot be caught by Swift do/catch.
+    @Test("Reject a raw microphone tap when its hardware format changed")
+    func rawTapRequiresMatchedHardwareFormat() throws {
+        let hardware = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
+            channels: 1, interleaved: false))
+        let stale = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+            channels: 1, interleaved: false))
+        let stereo = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
+            channels: 2, interleaved: false))
+        #expect(!MicRecorder.canInstallRawTap(hardware: hardware, output: stale))
+        #expect(!MicRecorder.canInstallRawTap(hardware: hardware, output: stereo))
+        #expect(MicRecorder.canInstallRawTap(hardware: hardware, output: hardware))
+    }
+
 }
