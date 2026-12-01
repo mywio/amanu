@@ -349,6 +349,21 @@ final class MicRecorder: @unchecked Sendable {
     /// anything system-wide changing at all.
     func checkRoute() {
         guard isRecording, !restartPending else { return }
+        if let halCapture,
+           Self.halStreamStalled(
+               attachedAt: attachedAt,
+               lastBufferAt: lastBufferAt,
+               now: Date()
+           ) {
+            FileHandle.standardError.write(Data(
+                "mic HAL: device \(halCapture.deviceID) stopped delivering buffers; "
+                    .appending("reopening the microphone route\n").utf8
+            ))
+            refused.refuse(halCapture.deviceID, at: Date())
+            restartPending = true
+            restartCapture()
+            return
+        }
         guard let target = routeTarget(), target != boundDevice else { return }
         // Two questions a second apart: a route in the middle of changing
         // answers differently each time, and every move costs seconds of
@@ -363,6 +378,18 @@ final class MicRecorder: @unchecked Sendable {
             self.restartPending = true
             self.restartCapture()
         }
+    }
+
+    /// The IOProc can remain registered when a device silently stops
+    /// delivering audio (Bluetooth disconnect, device sleep, driver crash).
+    /// Check buffer arrivals, not speech level: a silent room still produces
+    /// valid PCM callbacks. An older buffer from a previous route does not
+    /// count as proof that the current device is healthy.
+    static func halStreamStalled(
+        attachedAt: Date, lastBufferAt: Date?, now: Date
+    ) -> Bool {
+        let last = max(attachedAt, lastBufferAt ?? attachedAt)
+        return now.timeIntervalSince(last) > 20
     }
 
     /// Stop capturing and finalize the file. Idempotent.
