@@ -48,6 +48,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
 
     private let panel: NSWindow
     private let setup = SetupForm()
+    private let audioDevices = AudioDevicesPane()
     /// Redraws the Advanced tab when anything writes the config file. The
     /// Setup tab is a `SetupForm` and listens on its own.
     private var configWatch: ConfigWatch.Token?
@@ -109,6 +110,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         tabs.addTabViewItem(tab(
             "Advanced", localised("Advanced", "Дополнительно"),
             holding: SetupLayout.scroller(around: advancedForm())))
+        tabs.addTabViewItem(tab(
+            "AudioDevices", "Audio Devices", holding: audioDevices.view))
 
         for label in [configProblems, restartNotice, strayKeys] {
             label.font = .systemFont(ofSize: 11)
@@ -176,6 +179,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     func show() {
         if !panel.isVisible { Analytics.track(.settingsOpened) }
         setup.reload()
+        audioDevices.reload()
         refresh()
         panel.makeKeyAndOrderFront(nil)
     }
@@ -211,7 +215,10 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         return found
     }
 
-    func hide() { panel.orderOut(nil) }
+    func hide() {
+        audioDevices.stopMeters()
+        panel.orderOut(nil)
+    }
 
     // MARK: - building
 

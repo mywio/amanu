@@ -30,12 +30,14 @@ final class MicRecorder: @unchecked Sendable {
         case engineStartFailed(Error)
         case fileCreationFailed(Error)
         case formatUnsupported(AVAudioFormat)
+        case noAvailableMicrophone
 
         var description: String {
             switch self {
             case .engineStartFailed(let e): return "mic engine start failed: \(e)"
             case .fileCreationFailed(let e): return "mic file creation failed: \(e)"
             case .formatUnsupported(let f): return "can't downmix mic format \(f)"
+            case .noAvailableMicrophone: return "no allowed microphone: select an enabled input in Audio Devices"
             }
         }
     }
@@ -230,6 +232,7 @@ final class MicRecorder: @unchecked Sendable {
     /// under a running engine changes nothing else: `AVAudioEngine` stays on
     /// the device it was built around and posts no notification at all.
     private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private var audioPreferencesObserver: NSObjectProtocol?
 
     /// How long a new microphone has to still be the answer before we move to
     /// it. A route in the middle of changing answers differently from one
@@ -308,6 +311,11 @@ final class MicRecorder: @unchecked Sendable {
             self.handleConfigChange()
         }
         listenForDefaultInputChanges()
+        audioPreferencesObserver = NotificationCenter.default.addObserver(
+            forName: .mywioAudioDevicePreferencesChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.checkRoute()
+        }
     }
 
     /// Follow these call app families from now on. The route is re-examined
@@ -351,6 +359,10 @@ final class MicRecorder: @unchecked Sendable {
             self.configObserver = nil
         }
         stopListeningForDefaultInputChanges()
+        if let audioPreferencesObserver {
+            NotificationCenter.default.removeObserver(audioPreferencesObserver)
+            self.audioPreferencesObserver = nil
+        }
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         // Whatever a gap left queued belongs in the file before it is let go,
@@ -385,7 +397,7 @@ final class MicRecorder: @unchecked Sendable {
     private func attach(voiceProcessing: Bool, reusingFile: Bool = false) throws {
         engine = AVAudioEngine()
         let input = engine.inputNode
-        bindInputDevice(of: input)
+        try bindInputDevice(of: input)
 
         var voice = voiceProcessing
         if voice {
@@ -630,37 +642,56 @@ final class MicRecorder: @unchecked Sendable {
     /// A refusal is not fatal. Capture continues on the default, which is
     /// where it would have been anyway; it is logged because it means the
     /// track and the call are listening to different microphones.
-    private func bindInputDevice(of input: AVAudioInputNode) {
-        let fallback = AudioDevices.defaultInput()
+    private func bindInputDevice(of input: AVAudioInputNode) throws {
+        let systemDefault = AudioDevices.defaultInput()
         boundChosenDevice = false
-        guard let wanted = routeTarget(), wanted != fallback else {
-            boundDevice = fallback
+        guard let wanted = routeTarget() else {
+            // Never silently capture the system default when MyWio excludes it.
+            throw RecorderError.noAvailableMicrophone
+        }
+        if wanted == systemDefault {
+            boundDevice = wanted
             return
         }
-        let name = AudioDevices.name(of: wanted) ?? "?"
         do {
             try input.auAudioUnit.setDeviceID(wanted)
             boundDevice = wanted
             boundChosenDevice = true
             FileHandle.standardError.write(Data(
-                "mic: recording \(name), the microphone the call is on\n".utf8
+                "mic: recording \(AudioDevices.name(of: wanted) ?? "?") (MyWio route)\n".utf8
             ))
         } catch {
-            boundDevice = fallback
             refused.refuse(wanted, at: Date())
+            // The system's default can only be used if it is not excluded.
+            // Otherwise try another allowed device; never retreat to the
+            // microphone that the user has explicitly blocked.
+            let alternative = AudioDevices.allowedInput(excluding: [wanted])
+            guard let alternative else { throw error }
+            if alternative != systemDefault {
+                try input.auAudioUnit.setDeviceID(alternative)
+            }
+            boundDevice = alternative
+            boundChosenDevice = alternative != systemDefault
             FileHandle.standardError.write(Data(
-                "warning: cannot record \(name) (\(error)) — using the default mic\n".utf8
+                "warning: cannot use requested mic; using \(AudioDevices.name(of: alternative) ?? "?")\n".utf8
             ))
         }
     }
 
-    /// The microphone capture should be bound to now, refusals considered.
     private func routeTarget() -> AudioObjectID? {
-        Self.routeTarget(
+        let now = Date()
+        let allowed = AudioDevices.all().filter {
+            $0.isInput && !AudioDevicePreferences.excludesInput($0.uid)
+                && !refused.isRefused($0.id, at: now)
+        }
+        let preferredFallback = AudioDevices.defaultInput()
+            .flatMap { current in allowed.first { $0.id == current }?.id }
+            ?? allowed.first?.id
+        return Self.routeTarget(
             wanted: MicRoute.preferred(callApps: followedCallApps)?.id,
-            fallback: AudioDevices.defaultInput(),
+            fallback: preferredFallback,
             refused: refused,
-            now: Date())
+            now: now)
     }
 
     /// `attach`, with the retreats of `MicRecorder.attachWithFallbacks`.

@@ -110,6 +110,7 @@ enum TrackCompressor {
             // meta.json and deleting the originals, which leaves a gigabyte an
             // hour of PCM that nothing else would ever remove.
             removeLeftovers(in: dir, meta: meta, log: log)
+            SeparateTrackExporter.export(sessionDir: dir)
             return
         }
 
@@ -177,6 +178,7 @@ enum TrackCompressor {
         try? FileManager.default.removeItem(
             at: dir.appendingPathComponent("multichannel.tmp.m4a"))
         log("archived mic left + system right → audio.m4a (\(saved))")
+        SeparateTrackExporter.export(sessionDir: dir)
     }
 
     /// Finish a compression that was interrupted after meta.json had been

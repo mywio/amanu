@@ -1,0 +1,23 @@
+name: MyWio macOS validation
+
+on:
+  pull_request:
+    paths:
+      - 'Sources/amanu/**'
+      - 'Tests/amanuTests/**'
+      - 'Package.swift'
+      - '.github/workflows/mywio-macos-validation.yml'
+  workflow_dispatch:
+
+jobs:
+  swift-tests:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+      - name: Test macOS implementation
+        run: swift test
