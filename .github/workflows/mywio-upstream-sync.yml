@@ -100,22 +100,31 @@ jobs:
           branch="sync/upstream-$short_sha"
 
           if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
-            echo "Sync branch already exists ($branch). Not overwriting it."
-            exit 0
+            # A prior run may have pushed before PR creation was permitted.
+            # Retry only if this branch really contains both merge parents.
+            git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
+            if ! git merge-base --is-ancestor origin/master "origin/$branch" ||
+               ! git merge-base --is-ancestor upstream/master "origin/$branch"; then
+              echo '::error::Existing sync branch differs from the proposed merge. Manual review required.'
+              exit 1
+            fi
+            if [[ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --state all \
+                 --head "$branch" --json number --jq '.[0].number // empty')" ]]; then
+              echo "A PR already exists for $branch; not reopening it."
+              exit 0
+            fi
+          else
+            git switch --create "$branch" origin/master
+            # No upstream scripts are executed with this write-enabled token.
+            # Conflicts stop the workflow; MyWio's choices are never discarded.
+            if ! git -c core.hooksPath=/dev/null merge --no-ff --no-edit upstream/master; then
+              git merge --abort || true
+              echo '::error::Upstream merge conflict. Manual resolution required.'
+              exit 1
+            fi
+            git push origin "HEAD:refs/heads/$branch"
           fi
 
-          git switch --create "$branch" origin/master
-
-          # No upstream scripts are executed with this write-enabled token.
-          # Conflicts stop the workflow; they are NEVER resolved by preferring
-          # upstream over MyWio customizations.
-          if ! git -c core.hooksPath=/dev/null merge --no-ff --no-edit upstream/master; then
-            git merge --abort || true
-            echo '::error::Upstream merge conflict. Resolve manually; no PR was pushed.'
-            exit 1
-          fi
-
-          git push origin "HEAD:refs/heads/$branch"
           gh pr create --repo "$GITHUB_REPOSITORY" \
             --base master \
             --head "$branch" \
