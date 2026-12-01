@@ -14,6 +14,7 @@ final class AudioDevicesPane: NSObject {
     private var outputs: [AudioDevices.Descriptor] = []
     private var previews: [String: InputDevicePreview] = [:]
     private var meters: [String: NSLevelIndicator] = [:]
+    private var listenButtons: [String: NSButton] = [:]
     private var errors: [String: NSTextField] = [:]
     private var listening: Set<String> = []
     private var timer: Timer?
@@ -40,6 +41,7 @@ final class AudioDevicesPane: NSObject {
             inputs.contains { $0.uid == uid && !AudioDevicePreferences.excludesInput(uid) }
         }
         meters.removeAll()
+        listenButtons.removeAll()
         errors.removeAll()
         for subview in form.arrangedSubviews {
             form.removeArrangedSubview(subview)
@@ -115,6 +117,7 @@ final class AudioDevicesPane: NSObject {
         hear.tag = index
         hear.state = listening.contains(device.uid) ? .on : .off
         hear.isEnabled = !excluded
+        listenButtons[device.uid] = hear
 
         let exclude = NSButton(checkboxWithTitle: "Exclude", target: self,
                                action: #selector(excludeInput(_:)))
@@ -172,9 +175,23 @@ final class AudioDevicesPane: NSObject {
             do {
                 try probe.start(inputID: input.id, outputID: outputID)
                 previews[input.uid] = probe
-                probe.setListening(listening.contains(input.uid) && outputID != nil)
+                errors[input.uid]?.stringValue = ""
+                // Listening is separate from the meter. If routing audio
+                // to the selected speakers fails, keep the device's HAL
+                // meter alive rather than treating its microphone as broken.
+                if listening.contains(input.uid), outputID != nil {
+                    do {
+                        try probe.setListening(true)
+                    } catch {
+                        listening.remove(input.uid)
+                        listenButtons[input.uid]?.state = .off
+                        errors[input.uid]?.stringValue =
+                            "Listening unavailable (meter still active): \(error.localizedDescription)"
+                    }
+                }
             } catch {
-                errors[input.uid]?.stringValue = "Preview unavailable: \(error.localizedDescription)"
+                errors[input.uid]?.stringValue =
+                    "Meter unavailable: \(error.localizedDescription)"
             }
         }
         toggleMetersButton.title = "Stop live meters"
@@ -278,8 +295,24 @@ final class AudioDevicesPane: NSObject {
             return
         }
         if sender.state == .on { listening.insert(uid) } else { listening.remove(uid) }
-        if timer == nil { startMeters() }
-        previews[uid]?.setListening(listening.contains(uid))
+        if timer == nil {
+            if sender.state == .on { startMeters() }
+            return
+        }
+        guard let preview = previews[uid] else {
+            listening.remove(uid)
+            sender.state = .off
+            return
+        }
+        do {
+            try preview.setListening(sender.state == .on)
+            errors[uid]?.stringValue = ""
+        } catch {
+            listening.remove(uid)
+            sender.state = .off
+            errors[uid]?.stringValue =
+                "Listening unavailable (meter still active): \(error.localizedDescription)"
+        }
     }
 
     @objc private func listenAllClicked(_ sender: NSButton) {
