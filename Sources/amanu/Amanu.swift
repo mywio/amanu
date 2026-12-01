@@ -786,13 +786,15 @@ final class AppController {
                 alert.addButton(withTitle: "OK")
                 alert.runModal()
             }
-            // One banner, replaced by each repeat rather than stacked under
-            // it: an auto-start retrying against the same refusal has nothing
-            // new to say the second time.
-            notifyUser(
-                title: localised("amanu — recording failed", "amanu — не удалось начать запись"),
-                body: "\(error)",
-                replacing: Self.startFailedBanner)
+            // Automatic starts remain notification-only so a broken device
+            // does not trap the auto-record loop in modal dialogs. A manual
+            // start was already explained in an alert; no duplicate beep.
+            if trigger != .manual {
+                notifyUser(
+                    title: localised("amanu — recording failed", "amanu — не удалось начать запись"),
+                    body: "\(error)",
+                    replacing: Self.startFailedBanner)
+            }
             return false
         }
 
