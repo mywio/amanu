@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import Foundation
 import Testing
@@ -52,6 +53,19 @@ struct MyWioAudioPolicyTests {
             callAppInputs: [builtIn], default: builtIn,
             preferred: nil, allowed: []) == nil)
     }
+    @Test("Audio routing scrolls from the top and has no MyWio heading")
+    @MainActor
+    func audioDevicesLayout() throws {
+        let pane = AudioDevicesPane()
+        let scroll = try #require(pane.view as? NSScrollView)
+        let form = try #require(scroll.documentView as? NSStackView)
+        #expect(form.isFlipped, "The Audio Devices form must start at the top of the scroll view.")
+        let header = try #require(form.arrangedSubviews.first as? NSStackView)
+        let title = header.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }.first
+        #expect(title == "Audio routing")
+        #expect(form.edgeInsets.top > 0)
+    }
+
     @Test("Recording start suspends preview controls and failure restores them")
     @MainActor
     func recordingSuspendsOptionalMeters() {
