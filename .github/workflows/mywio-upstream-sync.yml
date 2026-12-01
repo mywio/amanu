@@ -68,14 +68,12 @@ jobs:
           merge_base="$(git merge-base origin/master upstream/master)"
           while IFS= read -r changed; do
             lower="$(printf '%s' "$changed" | tr '[:upper:]' '[:lower:]')"
-            case "$lower" in
-              license|licence|copying|notice|license.*|licence.*|copying.*|notice.*|\
-              */license|*/licence|*/copying|*/notice|*/license.*|*/licence.*|*/copying.*|*/notice.*|\
-              licenses/*|licences/*|*/licenses/*|*/licences/*)
-                echo "::error::Legal/notice file changed: $changed. Manual review required."
-                exit 1
-                ;;
-            esac
+            if [[ "$lower" =~ (^|/)(license|licence|copying|notice)([._-].*)?$ ]] ||
+               [[ "$lower" == licenses/* || "$lower" == licences/* ||
+                  "$lower" == */licenses/* || "$lower" == */licences/* ]]; then
+              echo "::error::Legal/notice file changed: $changed. Manual review required."
+              exit 1
+            fi
           done < <(git diff --name-only "$merge_base" upstream/master)
 
           if git merge-base --is-ancestor upstream/master origin/master; then
