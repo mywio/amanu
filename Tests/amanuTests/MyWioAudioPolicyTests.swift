@@ -52,6 +52,19 @@ struct MyWioAudioPolicyTests {
             callAppInputs: [builtIn], default: builtIn,
             preferred: nil, allowed: []) == nil)
     }
+    @Test("Recording start suspends preview controls and failure restores them")
+    @MainActor
+    func recordingSuspendsOptionalMeters() {
+        let pane = AudioDevicesPane()
+        #expect(!pane.isPreviewSuspended)
+        pane.suspendForRecording()
+        #expect(pane.isPreviewSuspended)
+        // This can be an unsuccessful recording start. The UI must allow
+        // another preview after the capture error has been handled.
+        pane.recordingDidFinish()
+        #expect(!pane.isPreviewSuspended)
+    }
+
     @Test("Preview never explicitly rebinds the system default audio device")
     func monitoringDefaultDevicesDoNotRequireRebinding() {
         #expect(!InputDevicePreview.needsExplicitBinding(42, defaultDevice: 42))
