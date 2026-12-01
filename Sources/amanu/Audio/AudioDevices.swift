@@ -58,6 +58,18 @@ enum AudioDevices {
         var isOutput: Bool { outputChannels > 0 }
     }
 
+    /// Filter only system-created, short-lived routing aggregates. They can
+    /// advertise both input and output channels and their AudioObjectIDs
+    /// change across sessions, so offering them as permanent preferences
+    /// makes device routing unpredictable. User-created aggregate devices,
+    /// BlackHole, Loopback and other virtual interfaces stay selectable.
+    static func isInternalRoutingDevice(name: String) -> Bool {
+        name.hasPrefix("CADefaultDeviceAggregate")
+            || name.hasPrefix("VPAUAggregateAudioDevice")
+            || name == "amanu-tap"
+            || name == "amanu-spike-tap"
+    }
+
     /// Enumerate all attached input/output devices, including excluded ones
     /// so they remain visible and can be enabled again from the GUI.
     static func all() -> [Descriptor] {
@@ -73,7 +85,8 @@ enum AudioDevices {
         ) == noErr else { return [] }
 
         return ids.compactMap { id -> Descriptor? in
-            guard let uid = uid(of: id), let name = name(of: id) else { return nil }
+            guard let uid = uid(of: id), let name = name(of: id),
+                  !isInternalRoutingDevice(name: name) else { return nil }
             return Descriptor(
                 id: id, uid: uid, name: name,
                 inputChannels: channels(of: id, scope: kAudioObjectPropertyScopeInput),
