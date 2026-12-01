@@ -25,12 +25,11 @@ final class AppUpdates: NSObject, SPUUpdaterDelegate {
     init(gate: UpdateGate) {
         self.gate = gate
         super.init()
-        guard Runtime.supportsPersistentFeatures else { return }
-        controller = SPUStandardUpdaterController(
-            startingUpdater: true,
-            updaterDelegate: self,
-            userDriverDelegate: nil
-        )
+        // MyWio is maintained through guarded upstream-sync PRs, not Amanu's
+        // public Sparkle appcast. Starting the upstream updater here could
+        // replace this customized build with an official Amanu release.
+        // Keep the updater unavailable (including manual "Check for updates")
+        // until MyWio publishes and signs its own update feed.
     }
 
     @MainActor
