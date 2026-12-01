@@ -19,6 +19,10 @@ final class AudioDevicesPane: NSObject {
     private var listening: Set<String> = []
     private var timer: Timer?
     private var warnedAboutFeedback = false
+    /// Recording owns the audio hardware. Monitoring must never compete
+    /// with the capture engine while a session is starting or running.
+    var isRecording: (() -> Bool)?
+    private var suspendedForRecording = false
 
     override init() {
         form.orientation = .vertical
@@ -168,6 +172,7 @@ final class AudioDevicesPane: NSObject {
     }
 
     private func startMeters() {
+        guard !suspendedForRecording, isRecording?() != true else { return }
         stopMeters(clearListening: false)
         let outputID = monitorOutputID()
         for input in inputs where !AudioDevicePreferences.excludesInput(input.uid) {
@@ -212,6 +217,27 @@ final class AudioDevicesPane: NSObject {
         }
     }
 
+    /// Stop and release every preview before the authoritative recording
+    /// opens its Core Audio devices, including while Settings stays visible.
+    func suspendForRecording() {
+        stopMeters()
+        suspendedForRecording = true
+        toggleMetersButton.isEnabled = false
+        toggleMetersButton.title = "Meters paused for recording"
+        for button in listenButtons.values { button.isEnabled = false }
+    }
+
+    /// An unsuccessful attempt also needs to re-enable preview controls.
+    func recordingDidFinish() {
+        suspendedForRecording = false
+        toggleMetersButton.isEnabled = true
+        toggleMetersButton.title = "Start live meters"
+        for input in inputs {
+            listenButtons[input.uid]?.isEnabled =
+                !AudioDevicePreferences.excludesInput(input.uid)
+        }
+    }
+
     func stopMeters(clearListening: Bool = true) {
         timer?.invalidate()
         timer = nil
@@ -225,6 +251,7 @@ final class AudioDevicesPane: NSObject {
     @objc private func refreshClicked(_ sender: NSButton) { reload() }
 
     @objc private func toggleMeters(_ sender: NSButton) {
+        guard !suspendedForRecording, isRecording?() != true else { return }
         if timer != nil { stopMeters() ; reload() }
         else { startMeters() }
     }
@@ -290,6 +317,10 @@ final class AudioDevicesPane: NSObject {
     }
 
     @objc private func listenInput(_ sender: NSButton) {
+        guard !suspendedForRecording, isRecording?() != true else {
+            sender.state = .off
+            return
+        }
         guard inputs.indices.contains(sender.tag) else { return }
         let uid = inputs[sender.tag].uid
         guard sender.state == .off || (hasMonitoringOutput() && confirmListening()) else {
@@ -320,6 +351,7 @@ final class AudioDevicesPane: NSObject {
     }
 
     @objc private func listenAllClicked(_ sender: NSButton) {
+        guard !suspendedForRecording, isRecording?() != true else { return }
         guard hasMonitoringOutput() && confirmListening() else { return }
         for input in inputs where !AudioDevicePreferences.excludesInput(input.uid) {
             listening.insert(input.uid)
