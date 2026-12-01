@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 
 /// Hardware inventory and audio preview for MyWio. Preferences persist by
 /// Core Audio UID, not by transient object ID or the displayed device name.
