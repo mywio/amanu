@@ -19,6 +19,8 @@ final class AudioDevicesPane: NSObject {
     private var listening: Set<String> = []
     private var timer: Timer?
     private var warnedAboutFeedback = false
+    var isPreviewSuspended: Bool { suspendedForRecording }
+
     /// Recording owns the audio hardware. Monitoring must never compete
     /// with the capture engine while a session is starting or running.
     var isRecording: (() -> Bool)?
@@ -120,7 +122,7 @@ final class AudioDevicesPane: NSObject {
                             action: #selector(listenInput(_:)))
         hear.tag = index
         hear.state = listening.contains(device.uid) ? .on : .off
-        hear.isEnabled = !excluded
+        hear.isEnabled = !excluded && !suspendedForRecording
         listenButtons[device.uid] = hear
 
         let exclude = NSButton(checkboxWithTitle: "Exclude", target: self,
@@ -243,8 +245,12 @@ final class AudioDevicesPane: NSObject {
         timer = nil
         for probe in previews.values { probe.stop() }
         previews.removeAll()
-        if clearListening { listening.removeAll() }
-        toggleMetersButton.title = "Start live meters"
+        if clearListening {
+            listening.removeAll()
+            for button in listenButtons.values { button.state = .off }
+        }
+        toggleMetersButton.title = suspendedForRecording
+            ? "Meters paused for recording" : "Start live meters"
         for meter in meters.values { meter.doubleValue = 0 }
     }
 
