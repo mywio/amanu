@@ -185,8 +185,10 @@ final class AudioDevicesPane: NSObject {
                     } catch {
                         listening.remove(input.uid)
                         listenButtons[input.uid]?.state = .off
-                        errors[input.uid]?.stringValue =
-                            "Listening unavailable (meter still active): \(error.localizedDescription)"
+                        let detail = error.localizedDescription
+                        errors[input.uid]?.stringValue = probe.isMetering
+                            ? "Listening unavailable (meter still active): \(detail)"
+                            : "Listening and metering unavailable: \(detail)"
                     }
                 }
             } catch {
@@ -310,8 +312,10 @@ final class AudioDevicesPane: NSObject {
         } catch {
             listening.remove(uid)
             sender.state = .off
-            errors[uid]?.stringValue =
-                "Listening unavailable (meter still active): \(error.localizedDescription)"
+            let detail = error.localizedDescription
+            errors[uid]?.stringValue = preview.isMetering
+                ? "Listening unavailable (meter still active): \(detail)"
+                : "Listening and metering unavailable: \(detail)"
         }
     }
 
