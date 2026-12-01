@@ -31,5 +31,5 @@ jobs:
         run: swift test --no-parallel
         env:
           AMANU_REQUIRE_LOCALVQE: "1"
-      - name: Compile universal release binary
-        run: make build
+      - name: Build signed app and smoke-test dyld linking
+        run: make app
