@@ -43,7 +43,10 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     /// Forwarded to the setup form, which will not disturb a running
     /// recording to register a login item or play a test tone.
     var isRecording: (() -> Bool)? {
-        didSet { setup.isRecording = isRecording }
+        didSet {
+            setup.isRecording = isRecording
+            audioDevices.isRecording = isRecording
+        }
     }
 
     private let panel: NSWindow
@@ -218,6 +221,17 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     func hide() {
         audioDevices.stopMeters()
         panel.orderOut(nil)
+    }
+
+    /// Call before opening any microphone or system-audio capture device.
+    /// A visible Settings window must never hold concurrent monitoring IOProcs
+    /// that can cause the actual meeting recording to fail.
+    func suspendAudioPreviewForRecording() {
+        audioDevices.suspendForRecording()
+    }
+
+    func recordingDidFinish() {
+        audioDevices.recordingDidFinish()
     }
 
     // MARK: - building
