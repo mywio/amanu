@@ -1,0 +1,65 @@
+import AVFoundation
+import CoreAudio
+import Testing
+
+@testable import amanu
+
+struct HALMicrophoneCaptureTests {
+    @Test("Non-default microphones use HAL without changing the macOS default")
+    func selectsNativePath() {
+        #expect(HALMicrophoneCapture.shouldUseHAL(selected: 42, systemDefault: 7))
+        #expect(!HALMicrophoneCapture.shouldUseHAL(selected: 42, systemDefault: 42))
+        #expect(HALMicrophoneCapture.shouldUseHAL(selected: 42, systemDefault: nil))
+    }
+
+    @Test("Mono output follows native device rate at start and fixed file rate at restart")
+    func preservesTrackRate() throws {
+        let native = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            channels: 2,
+            interleaved: false
+        ))
+        let first = try #require(
+            HALMicrophoneCapture.monoOutputFormat(from: native, existingSampleRate: nil)
+        )
+        #expect(first.sampleRate == 48_000)
+        #expect(first.channelCount == 1)
+        #expect(first.commonFormat == .pcmFormatFloat32)
+        #expect(!first.isInterleaved)
+
+        let resumed = try #require(
+            HALMicrophoneCapture.monoOutputFormat(
+                from: native, existingSampleRate: 16_000)
+        )
+        #expect(resumed.sampleRate == 16_000)
+        #expect(resumed.channelCount == 1)
+        #expect(HALMicrophoneCapture.monoOutputFormat(
+            from: native, existingSampleRate: 0) == nil)
+    }
+
+    @Test("A native 48 kHz stereo stream can be downmixed into mono PCM")
+    func coreAudioDownmix() throws {
+        let native = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 48_000,
+            channels: 2,
+            interleaved: false
+        ))
+        let mono = try #require(
+            HALMicrophoneCapture.monoOutputFormat(from: native, existingSampleRate: nil)
+        )
+        let converter = try #require(AVAudioConverter(from: native, to: mono))
+        let input = try #require(AVAudioPCMBuffer(pcmFormat: native, frameCapacity: 1024))
+        input.frameLength = 1024
+        for index in 0..<1024 {
+            input.floatChannelData![0][index] = 0.25
+            input.floatChannelData![1][index] = 0.75
+        }
+        let output = try #require(AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 1024))
+        try converter.convert(to: output, from: input)
+        #expect(output.frameLength > 0)
+        #expect(output.format.channelCount == 1)
+        #expect(try #require(AudioLevel.peak(of: output)) > 0)
+    }
+}
