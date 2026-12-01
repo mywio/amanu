@@ -229,9 +229,11 @@ final class AppController {
     private let window = StatusWindow()
     /// Built on first use. It is thirty-odd controls, and amanu spends nearly
     /// all of its life recording rather than being configured.
+    private var settingsBuilt = false
     private lazy var settings: SettingsWindow = {
         let window = SettingsWindow()
         window.isRecording = { [weak self] in self?.isRecording == true }
+        settingsBuilt = true
         return window
     }()
     /// Built on first use, like the others, and for a stronger reason: most
@@ -743,6 +745,10 @@ final class AppController {
     @discardableResult
     private func startSession(trigger: RecordingSession.Trigger, context: MeetingContext) -> Bool {
         guard session == nil else { return true }
+        // A preview is advisory. Never let its HAL IOProcs compete with the
+        // microphone and system taps that must capture the actual meeting.
+        // Do not initialize Settings for background/automatic recordings.
+        if settingsBuilt { settings.suspendAudioPreviewForRecording() }
         do {
             let newSession = try RecordingSession(root: root, context: context, trigger: trigger)
             try newSession.start()
@@ -765,6 +771,21 @@ final class AppController {
                 .reason: .text(Analytics.reason(for: error).rawValue),
             ])
             FileHandle.standardError.write(Data("recording start failed: \(error)\n".utf8))
+            if settingsBuilt { settings.recordingDidFinish() }
+            // A manual start failure must be visible even if notifications
+            // are disabled. A beep with an unchanged Start button otherwise
+            // looks like an unresponsive app instead of a capture error.
+            if trigger == .manual {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Cannot start recording"
+                alert.informativeText = String(describing: error)
+                    + "\n\nCheck the microphone in Settings → Audio Devices, "
+                    + "then check macOS Microphone and Screen & System Audio "
+                    + "Recording permissions."
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+            }
             // One banner, replaced by each repeat rather than stacked under
             // it: an auto-start retrying against the same refusal has nothing
             // new to say the second time.
@@ -822,6 +843,7 @@ final class AppController {
         ))
         self.session = nil
         present(.idle, elapsed: nil)
+        if settingsBuilt { settings.recordingDidFinish() }
         adoptPendingRoot()
         // If Sparkle was told to wait for this recording, it has waited.
         updates.recordingDidFinish()
