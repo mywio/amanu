@@ -1,0 +1,138 @@
+name: Guarded upstream Amanu sync
+
+# This workflow is intentionally installed on the default branch only.
+# It proposes updates via PR and never changes master automatically.
+on:
+  schedule:
+    - cron: '17 05 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: guarded-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  upstream-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM_URL: https://github.com/gsamat/amanu.git
+      # Snapshot of the upstream MIT LICENSE when synchronization was enabled.
+      # A change in file content, deletion or rename stops the workflow.
+      APPROVED_LICENSE_BLOB: a97f77bb89d30607dfd14079f7f6c51b850459a0
+      # Refuse to sync if upstream rewrites the history we approved.
+      APPROVED_UPSTREAM_ANCESTOR: c5950c5aeaaa2ebac6e744a9021fc1b100a39f1b
+
+    steps:
+      - name: Check out MyWio master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Fetch upstream history without running upstream code
+        run: |
+          set -euo pipefail
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch --no-tags upstream +refs/heads/master:refs/remotes/upstream/master
+          git fetch --no-tags origin master
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Check approved MIT licence and upstream history
+        id: guard
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$APPROVED_UPSTREAM_ANCESTOR" upstream/master; then
+            echo '::error::Upstream history has been rewritten. Manual review required.'
+            exit 1
+          fi
+
+          upstream_license="$(git rev-parse --verify 'upstream/master:LICENSE')"
+          fork_license="$(git rev-parse --verify 'origin/master:LICENSE')"
+          if [[ "$upstream_license" != "$APPROVED_LICENSE_BLOB" ||
+                "$fork_license" != "$APPROVED_LICENSE_BLOB" ]]; then
+            echo '::error::Upstream/fork LICENSE has changed. Synchronization is halted.'
+            exit 1
+          fi
+
+          # Also stop if upstream adds/removes/modifies other explicitly named
+          # licensing or copyright-notice files. This is a conservative guard,
+          # not a substitute for reviewing the licences of new dependencies.
+          merge_base="$(git merge-base origin/master upstream/master)"
+          while IFS= read -r changed; do
+            lower="$(printf '%s' "$changed" | tr '[:upper:]' '[:lower:]')"
+            if [[ "$lower" =~ (^|/)(license|licence|copying|notice)([._-].*)?$ ]] ||
+               [[ "$lower" == licenses/* || "$lower" == licences/* ||
+                  "$lower" == */licenses/* || "$lower" == */licences/* ]]; then
+              echo "::error::Legal/notice file changed: $changed. Manual review required."
+              exit 1
+            fi
+          done < <(git diff --name-only "$merge_base" upstream/master)
+
+          if git merge-base --is-ancestor upstream/master origin/master; then
+            echo 'Both branches already include the latest upstream master.'
+            echo 'needs_update=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo 'needs_update=true' >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=$(git rev-parse upstream/master)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare non-destructive upstream merge proposal
+        if: steps.guard.outputs.needs_update == 'true'
+        run: |
+          set -euo pipefail
+          if [[ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+                --json headRefName --jq '.[] | select(.headRefName | startswith("sync/upstream-")) | .headRefName')" ]]; then
+            echo 'An upstream-sync PR is already open; review it before proposing another.'
+            exit 0
+          fi
+
+          upstream_sha="$(git rev-parse upstream/master)"
+          short_sha="$(printf '%s' "$upstream_sha" | cut -c1-12)"
+          branch="sync/upstream-$short_sha"
+
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null 2>&1; then
+            # A prior run may have pushed before PR creation was permitted.
+            # Retry only if this branch really contains both merge parents.
+            git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
+            if ! git merge-base --is-ancestor origin/master "origin/$branch" ||
+               ! git merge-base --is-ancestor upstream/master "origin/$branch"; then
+              echo '::error::Existing sync branch differs from the proposed merge. Manual review required.'
+              exit 1
+            fi
+            if [[ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --state all \
+                 --head "$branch" --json number --jq '.[0].number // empty')" ]]; then
+              echo "A PR already exists for $branch; not reopening it."
+              exit 0
+            fi
+          else
+            git switch --create "$branch" origin/master
+            # No upstream scripts are executed with this write-enabled token.
+            # Conflicts stop the workflow; MyWio's choices are never discarded.
+            if ! git -c core.hooksPath=/dev/null merge --no-ff --no-edit upstream/master; then
+              git merge --abort || true
+              echo '::error::Upstream merge conflict. Manual resolution required.'
+              exit 1
+            fi
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+
+          gh pr create --repo "$GITHUB_REPOSITORY" \
+            --base master \
+            --head "$branch" \
+            --title "chore: review upstream Amanu $short_sha" \
+            --body "Automated proposal to integrate gsamat/amanu master at commit $upstream_sha.
+
+          Licence gate: the upstream and fork LICENSE contents match the approved MIT LICENSE blob, and no separately named legal/notice files changed upstream.
+
+          This is intentionally a PR, not an automatic merge. Confirm all CI checks, any upstream workflow changes, dependency licences, and MyWio audio-capture compatibility before merging.
+
+          Changes to the licence or upstream history cause the updater to stop and require manual review."
