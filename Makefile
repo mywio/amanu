@@ -77,6 +77,17 @@ ifeq ($(strip $(SIGN_ID)),)
 SIGN_ID := -
 endif
 
+# Hardened Runtime normally requires embedded libraries to carry the app's
+# Apple Team ID. Ad-hoc signatures have no Team ID, so even correctly signed
+# embedded frameworks are refused at launch by dyld. Only local SIGN_ID=-
+# builds may opt out of library validation; distribution builds MUST retain
+# the original restrictive entitlements.
+ifeq ($(strip $(SIGN_ID)),-)
+SIGN_ENTITLEMENTS := Packaging/Amanu-AdHoc.entitlements
+else
+SIGN_ENTITLEMENTS := Packaging/Amanu.entitlements
+endif
+
 .PHONY: all build localvqe verify-localvqe app icon run-app identities verify clean release release-dry
 
 all: app
@@ -189,14 +200,19 @@ app: build $(ICON)
 	@codesign --force --sign "$(SIGN_ID)" \
 		--identifier me.samat.amanu \
 		--options runtime \
-		--entitlements Packaging/Amanu.entitlements \
+		--entitlements $(SIGN_ENTITLEMENTS) \
 		--timestamp $(APP) 2>/dev/null \
 	|| codesign --force --sign "$(SIGN_ID)" \
 		--identifier me.samat.amanu \
 		--options runtime \
-		--entitlements Packaging/Amanu.entitlements \
+		--entitlements $(SIGN_ENTITLEMENTS) \
 		--timestamp=none $(APP)
 	@codesign --verify --strict --verbose=2 $(APP)
+	@# Signature verification alone cannot detect hardened-runtime library
+	@# validation failures. --help exits before any recording or TCC access,
+	@# but causes dyld to load the exact frameworks the real app will use.
+	@$(APP)/Contents/MacOS/$(APP_NAME) --help >/dev/null \
+		|| (echo "Amanu failed its startup link/signed-framework smoke test" >&2; exit 1)
 	@# A missing slice is invisible until someone on the wrong Mac opens the
 	@# disk image, so fail here instead.
 	@lipo -archs $(APP)/Contents/MacOS/$(APP_NAME) | grep -q x86_64 \

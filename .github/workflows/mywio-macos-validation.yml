@@ -1,0 +1,35 @@
+name: MyWio macOS validation
+
+on:
+  pull_request:
+    paths:
+      - 'Sources/amanu/**'
+      - 'Tests/amanuTests/**'
+      - 'Package.swift'
+      - 'Makefile'
+      - '.github/workflows/mywio-macos-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  swift-tests-and-build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+      - name: Build dependencies
+        run: brew install cmake
+      - name: Prepare LocalVQE
+        run: make verify-localvqe
+      - name: Swift tests
+        run: swift test --no-parallel
+        env:
+          AMANU_REQUIRE_LOCALVQE: "1"
+      - name: Build signed app and smoke-test dyld linking
+        run: make app

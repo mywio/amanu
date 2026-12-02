@@ -43,11 +43,15 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     /// Forwarded to the setup form, which will not disturb a running
     /// recording to register a login item or play a test tone.
     var isRecording: (() -> Bool)? {
-        didSet { setup.isRecording = isRecording }
+        didSet {
+            setup.isRecording = isRecording
+            audioDevices.isRecording = isRecording
+        }
     }
 
     private let panel: NSWindow
     private let setup = SetupForm()
+    private let audioDevices = AudioDevicesPane()
     /// Redraws the Advanced tab when anything writes the config file. The
     /// Setup tab is a `SetupForm` and listens on its own.
     private var configWatch: ConfigWatch.Token?
@@ -109,6 +113,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         tabs.addTabViewItem(tab(
             "Advanced", localised("Advanced", "Дополнительно"),
             holding: SetupLayout.scroller(around: advancedForm())))
+        tabs.addTabViewItem(tab(
+            "AudioDevices", "Audio Devices", holding: audioDevices.view))
 
         for label in [configProblems, restartNotice, strayKeys] {
             label.font = .systemFont(ofSize: 11)
@@ -176,6 +182,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     func show() {
         if !panel.isVisible { Analytics.track(.settingsOpened) }
         setup.reload()
+        audioDevices.reload()
         refresh()
         panel.makeKeyAndOrderFront(nil)
     }
@@ -211,7 +218,21 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         return found
     }
 
-    func hide() { panel.orderOut(nil) }
+    func hide() {
+        audioDevices.stopMeters()
+        panel.orderOut(nil)
+    }
+
+    /// Call before opening any microphone or system-audio capture device.
+    /// A visible Settings window must never hold concurrent monitoring IOProcs
+    /// that can cause the actual meeting recording to fail.
+    func suspendAudioPreviewForRecording() {
+        audioDevices.suspendForRecording()
+    }
+
+    func recordingDidFinish() {
+        audioDevices.recordingDidFinish()
+    }
 
     // MARK: - building
 

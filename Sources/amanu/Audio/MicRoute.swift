@@ -29,6 +29,10 @@ enum MicRoute {
     /// leaves the engine to its own default — the behaviour of every version
     /// before this one.
     static func preferred(callApps families: [String]) -> Device? {
+        let available = AudioDevices.all().filter {
+            $0.isInput && !AudioDevicePreferences.excludesInput($0.uid)
+        }
+        let allowed = available.map { Device(id: $0.id, name: $0.name) }
         let inputs = AudioProcesses.matching(families: families)
             .filter(\.runningInput)
             .flatMap { AudioProcesses.inputDevices(of: $0) }
@@ -36,7 +40,23 @@ enum MicRoute {
             .map { Device(id: $0, name: AudioDevices.name(of: $0)) }
         let fallback = AudioDevices.defaultInput()
             .map { Device(id: $0, name: AudioDevices.name(of: $0)) }
-        return choose(callAppInputs: inputs, default: fallback)
+        let override = AudioDevicePreferences.preferredInputUID()
+            .flatMap { uid in available.first { $0.uid == uid } }
+            .map { Device(id: $0.id, name: $0.name) }
+        return choose(callAppInputs: inputs, default: fallback,
+                      preferred: override, allowed: allowed)
+    }
+
+    /// A named preference overrides a call application's choice. No excluded
+    /// device can win, even if the meeting app or macOS still uses it.
+    static func choose(callAppInputs: [Device], default fallback: Device?,
+                       preferred override: Device?, allowed: [Device]) -> Device? {
+        let ids = Set(allowed.map(\.id))
+        if let override, ids.contains(override.id) { return override }
+        let chosen = choose(
+            callAppInputs: callAppInputs.filter { ids.contains($0.id) },
+            default: fallback.flatMap { ids.contains($0.id) ? $0 : nil })
+        return chosen ?? allowed.first
     }
 
     /// The choice itself, over what has already been asked of Core Audio — the

@@ -53,25 +53,46 @@ enum AudioLevel {
         let frames = Int(buffer.frameLength)
         guard frames > 0 else { return 0 }
         let channels = Int(buffer.format.channelCount)
+        guard channels > 0 else { return nil }
+
+        // HAL input devices may expose interleaved stereo. In that case the
+        // channel-data array has one pointer holding frames * channels
+        // samples. Reading data[1] would access outside that pointer array.
+        let planes = buffer.format.isInterleaved ? 1 : channels
+        let samplesPerPlane = frames * (buffer.format.isInterleaved ? channels : 1)
 
         if let data = buffer.floatChannelData {
             var peak: Float = 0
-            for channel in 0..<channels {
-                let samples = data[channel]
-                for i in 0..<frames { peak = max(peak, abs(samples[i])) }
+            for plane in 0..<planes {
+                let samples = data[plane]
+                for i in 0..<samplesPerPlane {
+                    let sample = samples[i]
+                    if sample.isFinite { peak = max(peak, abs(sample)) }
+                }
             }
-            return peak
+            return min(1, peak)
         }
         if let data = buffer.int16ChannelData {
-            // Measured as a magnitude, never through `abs`: the absolute value
-            // of `Int16.min` does not fit in an `Int16`, and the trap would
-            // land in the capture callback on the first clipped sample.
+            // Magnitude, never abs(Int16.min): it overflows and traps in a
+            // live audio callback on a perfectly valid clipped sample.
             var peak: UInt16 = 0
-            for channel in 0..<channels {
-                let samples = data[channel]
-                for i in 0..<frames { peak = max(peak, samples[i].magnitude) }
+            for plane in 0..<planes {
+                let samples = data[plane]
+                for i in 0..<samplesPerPlane {
+                    peak = max(peak, samples[i].magnitude)
+                }
             }
             return min(1, Float(peak) / Float(Int16.max))
+        }
+        if let data = buffer.int32ChannelData {
+            var peak: UInt32 = 0
+            for plane in 0..<planes {
+                let samples = data[plane]
+                for i in 0..<samplesPerPlane {
+                    peak = max(peak, samples[i].magnitude)
+                }
+            }
+            return min(1, Float(peak) / Float(Int32.max))
         }
         return nil
     }

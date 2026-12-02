@@ -30,12 +30,26 @@ final class MicRecorder: @unchecked Sendable {
         case engineStartFailed(Error)
         case fileCreationFailed(Error)
         case formatUnsupported(AVAudioFormat)
+        case noAvailableMicrophone
+        case deviceSelectionFailed(String, Error)
+        case voiceProcessingUnavailable(Error)
+        case rawInputFormatUnstable(hardware: AVAudioFormat, output: AVAudioFormat)
 
         var description: String {
             switch self {
             case .engineStartFailed(let e): return "mic engine start failed: \(e)"
             case .fileCreationFailed(let e): return "mic file creation failed: \(e)"
             case .formatUnsupported(let f): return "can't downmix mic format \(f)"
+            case .noAvailableMicrophone:
+                return "no allowed microphone: select an enabled input in Audio Devices"
+            case .deviceSelectionFailed(let name, let error):
+                return "cannot open \(name) for recording (\(error)). "
+                    + "Try choosing that microphone in macOS System Settings → Sound → Input."
+            case .voiceProcessingUnavailable(let error):
+                return "voice processing could not start: \(error)"
+            case .rawInputFormatUnstable(let hardware, let output):
+                return "microphone audio route has inconsistent formats: hardware \(hardware), "
+                    + "engine \(output). Try matching the macOS default input and restart."
             }
         }
     }
@@ -109,6 +123,10 @@ final class MicRecorder: @unchecked Sendable {
     }
 
     private var engine = AVAudioEngine()
+    /// The selected non-default microphone uses a HAL IOProc instead of
+    /// attempting to rebind AVAudioEngine's default-device input AudioUnit.
+    /// The two modes never capture concurrently.
+    private var halCapture: HALMicrophoneCapture?
     private let liveAudio = LiveAudioBufferRelay()
     private var url: URL?
     private(set) var isRecording = false
@@ -230,6 +248,7 @@ final class MicRecorder: @unchecked Sendable {
     /// under a running engine changes nothing else: `AVAudioEngine` stays on
     /// the device it was built around and posts no notification at all.
     private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private var audioPreferencesObserver: NSObjectProtocol?
 
     /// How long a new microphone has to still be the answer before we move to
     /// it. A route in the middle of changing answers differently from one
@@ -289,7 +308,7 @@ final class MicRecorder: @unchecked Sendable {
         isRecording = true
         inputDevice = AudioDevices.name(of: boundDevice) ?? AudioDevices.defaultInputName()
         outputDevice = AudioDevices.defaultOutputName()
-        initialVoiceProcessing = engine.inputNode.isVoiceProcessingEnabled
+        initialVoiceProcessing = halCapture == nil && engine.inputNode.isVoiceProcessingEnabled
         finalVoiceProcessing = initialVoiceProcessing
         initialInputDevice = inputDevice
         initialOutputDevice = outputDevice
@@ -308,6 +327,11 @@ final class MicRecorder: @unchecked Sendable {
             self.handleConfigChange()
         }
         listenForDefaultInputChanges()
+        audioPreferencesObserver = NotificationCenter.default.addObserver(
+            forName: .mywioAudioDevicePreferencesChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.checkRoute()
+        }
     }
 
     /// Follow these call app families from now on. The route is re-examined
@@ -325,6 +349,20 @@ final class MicRecorder: @unchecked Sendable {
     /// anything system-wide changing at all.
     func checkRoute() {
         guard isRecording, !restartPending else { return }
+        if let halCapture,
+           Self.halStreamStalled(
+               attachedAt: attachedAt,
+               lastBufferAt: lastBufferAt,
+               now: Date()
+           ) {
+            let warning = "mic HAL: device \(halCapture.deviceID) stopped delivering buffers; "
+                + "reopening the microphone route\n"
+            FileHandle.standardError.write(Data(warning.utf8))
+            refused.refuse(halCapture.deviceID, at: Date())
+            restartPending = true
+            restartCapture()
+            return
+        }
         guard let target = routeTarget(), target != boundDevice else { return }
         // Two questions a second apart: a route in the middle of changing
         // answers differently each time, and every move costs seconds of
@@ -341,18 +379,39 @@ final class MicRecorder: @unchecked Sendable {
         }
     }
 
+    /// The IOProc can remain registered when a device silently stops
+    /// delivering audio (Bluetooth disconnect, device sleep, driver crash).
+    /// Check buffer arrivals, not speech level: a silent room still produces
+    /// valid PCM callbacks. An older buffer from a previous route does not
+    /// count as proof that the current device is healthy.
+    static func halStreamStalled(
+        attachedAt: Date, lastBufferAt: Date?, now: Date
+    ) -> Bool {
+        let last = max(attachedAt, lastBufferAt ?? attachedAt)
+        return now.timeIntervalSince(last) > 20
+    }
+
     /// Stop capturing and finalize the file. Idempotent.
     func stop() {
         guard isRecording else { return }
         isRecording = false
-        finalVoiceProcessing = engine.inputNode.isVoiceProcessingEnabled
+        finalVoiceProcessing = halCapture == nil && engine.inputNode.isVoiceProcessingEnabled
         if let configObserver {
             NotificationCenter.default.removeObserver(configObserver)
             self.configObserver = nil
         }
         stopListeningForDefaultInputChanges()
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        if let audioPreferencesObserver {
+            NotificationCenter.default.removeObserver(audioPreferencesObserver)
+            self.audioPreferencesObserver = nil
+        }
+        if let halCapture {
+            halCapture.stop()
+            self.halCapture = nil
+        } else {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+        }
         // Whatever a gap left queued belongs in the file before it is let go,
         // and with the tap removed nothing more can be added.
         writer?.drain()
@@ -383,12 +442,32 @@ final class MicRecorder: @unchecked Sendable {
     /// follows the open file rather than the new device, and a failure here
     /// leaves that file alone.
     private func attach(voiceProcessing: Bool, reusingFile: Bool = false) throws {
+        // Explicitly selected non-default inputs need their own hardware
+        // client format. Binding an AVAudioInputNode to such a device can
+        // leave a 16 kHz default-client bus attached to 48 kHz hardware.
+        // Use HAL directly and keep the default/voice-processing path below.
+        guard let selected = routeTarget() else {
+            throw RecorderError.noAvailableMicrophone
+        }
+        if HALMicrophoneCapture.shouldUseHAL(
+            selected: selected, systemDefault: AudioDevices.defaultInput()
+        ) {
+            boundChosenDevice = true
+            do {
+                try attachHAL(deviceID: selected, reusingFile: reusingFile)
+            } catch {
+                refused.refuse(selected, at: Date())
+                throw error
+            }
+            return
+        }
+
+        halCapture = nil
         engine = AVAudioEngine()
         let input = engine.inputNode
-        bindInputDevice(of: input)
+        try bindInputDevice(of: input)
 
-        var voice = voiceProcessing
-        if voice {
+        if voiceProcessing {
             do {
                 try input.setVoiceProcessingEnabled(true)
                 // The live voice unit makes macOS treat the session like a
@@ -397,10 +476,33 @@ final class MicRecorder: @unchecked Sendable {
                 input.voiceProcessingOtherAudioDuckingConfiguration =
                     .init(enableAdvancedDucking: false, duckingLevel: .min)
             } catch {
+                // A failed VoiceProcessingIO reconfiguration can leave the
+                // *same* input node with a stale 16 kHz client bus, while its
+                // hardware is actually at 48 kHz. Installing a raw tap on
+                // that mutated engine raises an ObjC NSException (not caught
+                // by Swift do/catch). The outer fallback MUST build a new,
+                // raw-only engine instead of continuing on this one.
                 FileHandle.standardError.write(Data(
-                    "warning: mic voice processing unavailable (\(error)) — recording raw mic\n".utf8
+                    "mic: voice processing failed (\(error)); retrying with a fresh raw engine\n".utf8
                 ))
-                voice = false
+                throw RecorderError.voiceProcessingUnavailable(error)
+            }
+        }
+
+        // The raw input tap cannot negotiate a format on behalf of hardware.
+        // Apple's AVAudioInputNode requires the output bus to match the
+        // hardware's input stream. Query both after the requested device has
+        // been bound and any voice-processing change has settled.
+        if !voiceProcessing {
+            engine.prepare()
+            let hardware = input.inputFormat(forBus: 0)
+            let output = input.outputFormat(forBus: 0)
+            FileHandle.standardError.write(Data(
+                "mic: raw input formats: hardware=\(hardware) output=\(output)\n".utf8
+            ))
+            guard Self.canInstallRawTap(hardware: hardware, output: output) else {
+                throw RecorderError.rawInputFormatUnstable(
+                    hardware: hardware, output: output)
             }
         }
         let inputFormat = input.outputFormat(forBus: 0)
@@ -426,7 +528,7 @@ final class MicRecorder: @unchecked Sendable {
             throw RecorderError.formatUnsupported(inputFormat)
         }
 
-        if voice {
+        if voiceProcessing {
             // Complete the duplex graph: VoiceProcessingIO must render to an
             // output device or the input side never produces audio. The mixer
             // has no sources — nothing is monitored or played — its connection
@@ -475,6 +577,62 @@ final class MicRecorder: @unchecked Sendable {
         let report = "mic: voiceProcessing=\(input.isVoiceProcessingEnabled) "
             + "input=\(input.outputFormat(forBus: 0)) tap=\(monoFormat)\n"
         FileHandle.standardError.write(Data(report.utf8))
+    }
+
+    /// Native capture for the chosen microphone when it is not the macOS
+    /// default. The HAL stream may be 48 kHz even when a headset remains
+    /// the 16 kHz default: the converter produces a mono track at the native
+    /// rate (or the existing file's rate after a route change).
+    ///
+    /// VoiceProcessingIO is an AVAudioEngine-only feature. For a non-default
+    /// explicit microphone we prioritise capturing the *correct* source;
+    /// post-processing can remove echo later without compromising capture.
+    private func attachHAL(deviceID: AudioObjectID, reusingFile: Bool) throws {
+        let previous = reusingFile ? file : nil
+        let capture = try HALMicrophoneCapture(
+            deviceID: deviceID,
+            existingSampleRate: previous?.processingFormat.sampleRate
+        ) { [weak self] buffer in
+            guard let self, let writer = self.writer else { return }
+            let now = Date()
+            if self.firstBufferAt == nil { self.firstBufferAt = now }
+            self.lastBufferAt = now
+            self.writeTracked(buffer, to: writer)
+        }
+
+        if previous == nil {
+            do {
+                file = try AVAudioFile(
+                    forWriting: url!,
+                    settings: AudioFormats.pcmSettings(
+                        sampleRate: capture.monoFormat.sampleRate, channels: 1),
+                    commonFormat: capture.monoFormat.commonFormat,
+                    interleaved: capture.monoFormat.isInterleaved
+                )
+            } catch {
+                throw RecorderError.fileCreationFailed(error)
+            }
+        }
+
+        do {
+            try capture.start()
+        } catch {
+            capture.stop()
+            if previous == nil { file = nil }
+            throw error
+        }
+
+        halCapture = capture
+        boundDevice = deviceID
+        boundChosenDevice = true
+        attachedReusingFile = previous != nil
+        attachedAt = Date()
+        finalVoiceProcessing = false
+        FileHandle.standardError.write(Data(
+            ("mic: HAL recording \(AudioDevices.name(of: deviceID) ?? "?") "
+                + "device=\(deviceID) native=\(capture.inputFormat) "
+                + "file=\(capture.monoFormat)\n").utf8
+        ))
     }
 
     private static func name(of format: AVAudioCommonFormat) -> String {
@@ -554,8 +712,21 @@ final class MicRecorder: @unchecked Sendable {
         liveAudio.forward(outgoing)
     }
 
-    /// Raw path: tap at the device's native format and downmix to mono. Same
-    /// sample rate on both sides, so the one-shot convert applies.
+    /// Never install a raw tap when an input's client and hardware formats
+    /// are different. A mismatch at installTap raises an uncaught ObjC
+    /// exception and strands an in-progress session manifest.
+    static func canInstallRawTap(
+        hardware: AVAudioFormat, output: AVAudioFormat
+    ) -> Bool {
+        hardware.sampleRate > 0 && output.sampleRate > 0
+            && hardware.channelCount > 0 && output.channelCount > 0
+            && hardware.sampleRate == output.sampleRate
+            && hardware.channelCount == output.channelCount
+    }
+
+    /// Raw path: tap at the device's native format and downmix to mono.
+    /// The callback also resamples if an existing recording has a different
+    /// fixed file rate after a device switch.
     private func installRawTap(
         on input: AVAudioInputNode,
         inputFormat: AVAudioFormat,
@@ -566,7 +737,9 @@ final class MicRecorder: @unchecked Sendable {
         }
         let sameRate = inputFormat.sampleRate == monoFormat.sampleRate
         let ratio = monoFormat.sampleRate / inputFormat.sampleRate
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { [weak self] buffer, _ in
+        // Do not force a stale snapshot onto the input bus. Core Audio must
+        // use its currently negotiated native input format.
+        input.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
             guard let self, let writer = self.writer else { return }
             if self.firstBufferAt == nil { self.firstBufferAt = Date() }
             self.lastBufferAt = Date()
@@ -630,37 +803,65 @@ final class MicRecorder: @unchecked Sendable {
     /// A refusal is not fatal. Capture continues on the default, which is
     /// where it would have been anyway; it is logged because it means the
     /// track and the call are listening to different microphones.
-    private func bindInputDevice(of input: AVAudioInputNode) {
-        let fallback = AudioDevices.defaultInput()
+    private func bindInputDevice(of input: AVAudioInputNode) throws {
+        let systemDefault = AudioDevices.defaultInput()
         boundChosenDevice = false
-        guard let wanted = routeTarget(), wanted != fallback else {
-            boundDevice = fallback
+        guard let wanted = routeTarget() else {
+            // Never silently capture the system default when MyWio excludes it.
+            throw RecorderError.noAvailableMicrophone
+        }
+        if wanted == systemDefault {
+            boundDevice = wanted
             return
         }
-        let name = AudioDevices.name(of: wanted) ?? "?"
         do {
             try input.auAudioUnit.setDeviceID(wanted)
             boundDevice = wanted
             boundChosenDevice = true
             FileHandle.standardError.write(Data(
-                "mic: recording \(name), the microphone the call is on\n".utf8
+                "mic: recording \(AudioDevices.name(of: wanted) ?? "?") (MyWio route)\n".utf8
             ))
         } catch {
-            boundDevice = fallback
+            let requestedError = error
             refused.refuse(wanted, at: Date())
+            // The system's default can only be used if it is not excluded.
+            // Otherwise try another allowed device; never retreat to the
+            // microphone that the user has explicitly blocked.
+            let alternative = AudioDevices.allowedInput(excluding: [wanted])
+            guard let alternative else {
+                throw RecorderError.deviceSelectionFailed(
+                    AudioDevices.name(of: wanted) ?? "microphone \(wanted)", requestedError)
+            }
+            if alternative != systemDefault {
+                do {
+                    try input.auAudioUnit.setDeviceID(alternative)
+                } catch {
+                    throw RecorderError.deviceSelectionFailed(
+                        AudioDevices.name(of: alternative) ?? "microphone \(alternative)", error)
+                }
+            }
+            boundDevice = alternative
+            boundChosenDevice = alternative != systemDefault
             FileHandle.standardError.write(Data(
-                "warning: cannot record \(name) (\(error)) — using the default mic\n".utf8
+                "warning: cannot use requested mic; using \(AudioDevices.name(of: alternative) ?? "?")\n".utf8
             ))
         }
     }
 
-    /// The microphone capture should be bound to now, refusals considered.
     private func routeTarget() -> AudioObjectID? {
-        Self.routeTarget(
+        let now = Date()
+        let allowed = AudioDevices.all().filter {
+            $0.isInput && !AudioDevicePreferences.excludesInput($0.uid)
+                && !refused.isRefused($0.id, at: now)
+        }
+        let preferredFallback = AudioDevices.defaultInput()
+            .flatMap { current in allowed.first { $0.id == current }?.id }
+            ?? allowed.first?.id
+        return Self.routeTarget(
             wanted: MicRoute.preferred(callApps: followedCallApps)?.id,
-            fallback: AudioDevices.defaultInput(),
+            fallback: preferredFallback,
             refused: refused,
-            now: Date())
+            now: now)
     }
 
     /// `attach`, with the retreats of `MicRecorder.attachWithFallbacks`.
@@ -690,8 +891,12 @@ final class MicRecorder: @unchecked Sendable {
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
+        // Core Audio delivers this callback on the main dispatch queue
+        // registered below. Do not dispatch self again: in Swift 6 the
+        // nested main-actor closure transfers a task-isolated capture and
+        // fails strict concurrency checking.
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            DispatchQueue.main.async { self?.checkRoute() }
+            self?.checkRoute()
         }
         let status = AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main, listener
@@ -723,7 +928,7 @@ final class MicRecorder: @unchecked Sendable {
     /// engaging voice processing) and the engine stopped. Debounce briefly —
     /// reconfiguration storms post several notifications — then restart.
     private func handleConfigChange() {
-        guard isRecording, !restartPending else { return }
+        guard isRecording, !restartPending, halCapture == nil else { return }
         restartPending = true
 
         if Date().timeIntervalSince(attachedAt) <= Self.settleWindow, engine.isRunning {
@@ -787,8 +992,13 @@ final class MicRecorder: @unchecked Sendable {
     private func restartCapture() {
         restartPending = false
         guard isRecording else { return }
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        if let halCapture {
+            halCapture.stop()
+            self.halCapture = nil
+        } else {
+            engine.stop()
+            engine.inputNode.removeTap(onBus: 0)
+        }
         // The gap is only marked here, not written: the first buffer of the
         // new engine is the only thing that knows how long the dead span
         // really was. Starting a device takes a few hundred milliseconds, and
@@ -829,7 +1039,7 @@ final class MicRecorder: @unchecked Sendable {
         // that is the whole point of binding it.
         let input = AudioDevices.name(of: boundDevice) ?? AudioDevices.defaultInputName()
         let output = AudioDevices.defaultOutputName()
-        let voice = engine.inputNode.isVoiceProcessingEnabled
+        let voice = halCapture == nil && engine.inputNode.isVoiceProcessingEnabled
         let (inputWas, outputWas) = (inputDevice, outputDevice)
         state.withLock {
             $0.log.update(index) { restart in
