@@ -6,23 +6,25 @@ struct DictationShortcutTests {
     @Test("Holding a dictation shortcut produces one press and one release")
     func ignoresRepeatedEdges() {
         var state = DictationShortcutState()
-        #expect(!state.receive(.release))
-        #expect(state.receive(.press))
-        #expect(!state.receive(.press))
-        #expect(!state.receive(.press))
-        #expect(state.receive(.release))
-        #expect(!state.receive(.release))
-        #expect(state.receive(.press))
+        let edges: [DictationShortcutState.Edge] = [
+            .release, .press, .press, .press, .release, .release, .press,
+        ]
+        let emitted = edges.map { state.receive($0) }
+        #expect(emitted == [false, true, false, false, true, false, true])
+        #expect(state.isPressed)
     }
 
     @Test("Unregistering a held shortcut clears its edge state")
     func resetAllowsNextPress() {
         var state = DictationShortcutState()
-        #expect(state.receive(.press))
+        let firstPress = state.receive(.press)
+        #expect(firstPress)
         state.reset()
         #expect(!state.isPressed)
-        #expect(!state.receive(.release))
-        #expect(state.receive(.press))
+        let orphanRelease = state.receive(.release)
+        let nextPress = state.receive(.press)
+        #expect(!orphanRelease)
+        #expect(nextPress)
     }
 
     @Test("A global dictation shortcut cannot consume unmodified typing")

@@ -72,7 +72,13 @@ def test_ipc_owner_only_round_trip_and_single_instance(app):
     server = CommandServer(path=path)
     server.command.connect(received.append)
     server.start()
-    assert path.stat().st_mode & 0o777 == 0o600
+    info = path.stat()
+    # Qt's UserAccessOption grants the owner 0700 on Unix. The execute bit
+    # does not weaken socket isolation; ownership and zero group/other access
+    # are the contract, rather than the exact permissions used for JSON files.
+    assert info.st_uid == os.getuid()
+    assert info.st_mode & 0o077 == 0
+    assert info.st_mode & 0o600 == 0o600
     duplicate = CommandServer(path=path)
     with pytest.raises(RuntimeError):
         duplicate.start()

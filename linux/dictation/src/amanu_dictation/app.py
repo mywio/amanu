@@ -60,6 +60,8 @@ class DictationApplication:
         self.shortcuts.failure.connect(self._shortcut_error)
         self.controller.changed.connect(self.update)
         self.controller.settings_changed.connect(self.apply_settings)
+        app.screenAdded.connect(lambda *_: self.indicator.place())
+        app.screenRemoved.connect(lambda *_: self.indicator.place())
         self.shortcut_key = None
         self.closing = False
         self.tray = QSystemTrayIcon(app_icon(), self.window)
@@ -107,7 +109,8 @@ class DictationApplication:
         if current.phase == "idle":
             self.indicator.hide()
         else:
-            self.indicator.apply_settings(current.settings)
+            if self.indicator.settings != current.settings:
+                self.indicator.apply_settings(current.settings)
             self.indicator.show_status(current.phase, current.message, current.elapsed, current.level)
 
     def _shortcut_error(self, message):
