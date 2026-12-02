@@ -73,7 +73,8 @@ struct DictationAudioCaptureTests {
         let samples = buffer.takeSamples()
         #expect(samples.count >= 15_900 && samples.count <= 16_000)
         let settled = samples.dropFirst(1_000).prefix(10_000)
-        #expect(settled.allSatisfy(\.isFinite))
+        let allFinite = settled.allSatisfy(\.isFinite)
+        #expect(allFinite)
         let mean = settled.reduce(0, +) / Float(settled.count)
         // Core Audio chooses the mix coefficients. Either isolated channel
         // must remain audible instead of being dropped by channel remapping.
