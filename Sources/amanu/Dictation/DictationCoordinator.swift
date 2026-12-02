@@ -305,7 +305,8 @@ final class DictationCoordinator {
         } catch {
             shortcut.unregister()
             cancelShortcut.unregister()
-            setStatus(.failed, String(describing: error), showIndicator: false)
+            setStatus(.failed, (error as? LocalizedError)?.errorDescription ?? String(describing: error),
+                      showIndicator: false)
         }
     }
 

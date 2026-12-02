@@ -250,7 +250,9 @@ final class AppController {
     private lazy var aboutWindow = AboutWindow()
     private lazy var setupWindow: SetupWindow = {
         let setup = SetupWindow()
-        setup.isRecording = { [weak self] in self?.isRecording == true }
+        setup.isRecording = { [weak self] in
+            self?.isRecording == true || self?.dictation.isCapturing == true
+        }
         setup.onFinished = { [weak self] in
             self?.startAutomaticFeatures(requestCalendarAccess: false)
             self?.offerSetup()
@@ -262,7 +264,9 @@ final class AppController {
     /// built in `init` all the same, where the menu asks whether updates are
     /// available at all.
     private lazy var updates = AppUpdates(
-        gate: UpdateGate(isRecording: { [weak self] in self?.isRecording == true })
+        gate: UpdateGate(isRecording: { [weak self] in
+            self?.isRecording == true || self?.dictation.isBusy == true
+        })
     )
     private let transcription = TranscriptionCoordinator()
     /// The sweep of the recordings folder, after the queue and one at a time
