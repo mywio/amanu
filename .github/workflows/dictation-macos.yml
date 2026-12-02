@@ -1,0 +1,40 @@
+name: Dictation macOS
+
+on:
+  pull_request:
+    paths:
+      - 'Sources/amanu/**'
+      - 'Tests/amanuTests/**'
+      - 'Package.swift'
+      - 'Package.resolved'
+      - '.github/workflows/dictation-macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dictation-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dictation:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compile and test dictation
+        run: swift test --no-parallel --filter 'Dictation|WhisperEngineTests|GigaAMEngineTests'
+      - name: Render dictation settings and indicator
+        run: |
+          mkdir -p "$RUNNER_TEMP/dictation-shots"
+          swift test --skip-build --no-parallel --filter 'WindowShots/dictation'
+        env:
+          AMANU_SHOTS: ${{ runner.temp }}/dictation-shots
+      - name: Keep native window renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dictation-macos-renders
+          path: ${{ runner.temp }}/dictation-shots
+          if-no-files-found: warn

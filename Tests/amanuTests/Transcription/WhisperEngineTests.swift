@@ -5,6 +5,23 @@ import Testing
 @testable import amanu
 
 struct WhisperEngineTests {
+    @Test("Dictation feeds PCM directly without creating an audio file")
+    func filelessDictation() async throws {
+        let store = try fixtureStore()
+        let runtime = RecordingWhisperRuntime()
+        let engine = WhisperEngine(modelStore: store, runtime: runtime,
+                                   expectedLanguages: ["en"], chunkDuration: 0.5)
+        try await engine.prepare()
+        let before = try FileManager.default.contentsOfDirectory(atPath: store.directory.path).sorted()
+        let text = try await engine.transcribe(
+            samples: [Float](repeating: 0.25, count: 20_000), language: "de")
+        #expect(text == "chunk chunk chunk")
+        #expect(await runtime.sampleCounts == [8_000, 8_000, 4_000])
+        #expect(await runtime.languages == ["de", "de", "de"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).sorted() == before)
+        await engine.release()
+    }
+
     @Test("Audio is decoded to bounded 16 kHz mono chunks")
     func pcmReaderResamplesInBoundedChunks() throws {
         let audio = try makeAudio(seconds: 1, sampleRate: 48_000, channels: 2)

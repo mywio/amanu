@@ -39,7 +39,7 @@ import AppKit
 /// field shows the default in grey rather than nothing: an untouched setting
 /// still has to say what it does.
 @MainActor
-final class SettingsWindow: NSObject, NSTextFieldDelegate {
+final class SettingsWindow: NSObject, NSTextFieldDelegate, NSWindowDelegate {
     /// Forwarded to the setup form, which will not disturb a running
     /// recording to register a login item or play a test tone.
     var isRecording: (() -> Bool)? {
@@ -52,6 +52,15 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     private let panel: NSWindow
     private let setup = SetupForm()
     private let audioDevices = AudioDevicesPane()
+    private let dictation = DictationSettingsPane()
+    private let tabs = NSTabView()
+    var onDictationPrepare: (() -> Void)? { didSet { dictation.onPrepare = onDictationPrepare } }
+    var onDictationPreview: (() -> Void)? { didSet { dictation.onPreview = onDictationPreview } }
+    var onDictationStart: (() -> Void)? { didSet { dictation.onStart = onDictationStart } }
+    var onDictationShortcutRecording: ((Bool) -> Void)? {
+        didSet { dictation.onShortcutRecording = onDictationShortcutRecording }
+    }
+    var onDictationClose: (() -> Void)?
     /// Redraws the Advanced tab when anything writes the config file. The
     /// Setup tab is a `SetupForm` and listens on its own.
     private var configWatch: ConfigWatch.Token?
@@ -100,13 +109,13 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         // Closing hides; the menu reopens it. Same reasoning as the status
         // window — the program outlives its windows.
         panel.isReleasedWhenClosed = false
+        panel.delegate = self
         panel.minSize = NSSize(width: 640, height: 460)
         // Rows and cards come and go as the form redraws; the Tab order has
         // to follow them, or a choice card that appeared after the window
         // opened could never be reached from the keyboard.
         panel.autorecalculatesKeyViewLoop = true
 
-        let tabs = NSTabView()
         tabs.translatesAutoresizingMaskIntoConstraints = false
         tabs.addTabViewItem(tab(
             "Setup", localised("Setup", "Настройка"), holding: setupTab()))
@@ -115,6 +124,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
             holding: SetupLayout.scroller(around: advancedForm())))
         tabs.addTabViewItem(tab(
             "AudioDevices", "Audio Devices", holding: audioDevices.view))
+        tabs.addTabViewItem(tab(
+            "Dictation", localised("Dictation", "Диктовка"), holding: dictation.view))
 
         for label in [configProblems, restartNotice, strayKeys] {
             label.font = .systemFont(ofSize: 11)
@@ -183,11 +194,19 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         if !panel.isVisible { Analytics.track(.settingsOpened) }
         setup.reload()
         audioDevices.reload()
+        dictation.reload()
         refresh()
         panel.makeKeyAndOrderFront(nil)
     }
 
     var isVisible: Bool { panel.isVisible }
+
+    func showDictation() {
+        show()
+        tabs.selectTabViewItem(withIdentifier: "Dictation")
+    }
+
+    func showDictationStatus(_ text: String, busy: Bool) { dictation.showStatus(text, busy: busy) }
 
     /// The controls of the Advanced tab, in the order of
     /// `SettingsSchema.advancedSections`. This is where the window's whole
@@ -220,7 +239,15 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
 
     func hide() {
         audioDevices.stopMeters()
+        dictation.endShortcutRecording()
+        onDictationClose?()
         panel.orderOut(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        audioDevices.stopMeters()
+        dictation.endShortcutRecording()
+        onDictationClose?()
     }
 
     /// Call before opening any microphone or system-audio capture device.
