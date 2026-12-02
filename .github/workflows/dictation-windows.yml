@@ -3,10 +3,11 @@ name: Local dictation · Windows
 on:
   pull_request:
     paths: ['windows/**', '.github/workflows/dictation-windows.yml', 'VERSION']
-  push:
-    branches: ['feat/local-dictation']
-    paths: ['windows/**', '.github/workflows/dictation-windows.yml', 'VERSION']
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
