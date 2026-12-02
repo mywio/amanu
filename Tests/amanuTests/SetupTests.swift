@@ -730,6 +730,8 @@ struct SetupTests {
         let gigaAM = try #require(form.view.allDescendants
             .compactMap { $0 as? ChoiceCard }
             .first { $0.id == "gigaam" })
+        let previousLocalEngine = store.localEngine
+        #expect(gigaAM.isEnabled == Platform.supportsLocalModels)
         let event = try #require(NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: NSPoint(x: 120, y: 40),
@@ -743,7 +745,8 @@ struct SetupTests {
 
         gigaAM.mouseDown(with: event)
 
-        #expect(store.localEngine == "gigaam")
+        #expect(store.localEngine == (
+            Platform.supportsLocalModels ? "gigaam" : previousLocalEngine))
         #expect(store.engine == "assemblyai")
     }
 
