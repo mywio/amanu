@@ -93,6 +93,8 @@ final class DictationIndicator: NSObject {
     private let stopButton = NSButton()
     private let cancelButton = NSButton()
     private let row = NSStackView()
+    private var scaledConstraints: [(NSLayoutConstraint, CGFloat)] = []
+    private var buttonSizeConstraints: [NSLayoutConstraint] = []
     private var settings = DictationSettings.defaults
     private var selectedDisplay: UInt32?
     private var screenObserver: DictationObservation?
@@ -125,6 +127,7 @@ final class DictationIndicator: NSObject {
         icon.imageScaling = .scaleProportionallyDown
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.lineBreakMode = .byTruncatingTail
+        title.setContentHuggingPriority(.defaultLow, for: .horizontal)
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         clock.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         clock.textColor = .secondaryLabelColor
@@ -137,6 +140,7 @@ final class DictationIndicator: NSObject {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
+        spinner.isHidden = true
         stopButton.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: "Stop dictation")
         stopButton.toolTip = localised("Stop and transcribe", "Завершить и расшифровать")
         stopButton.target = self
@@ -153,21 +157,30 @@ final class DictationIndicator: NSObject {
 
         row.orientation = .horizontal
         row.alignment = .centerY
+        row.distribution = .fill
+        row.detachesHiddenViews = true
         row.spacing = 10
         let items: [NSView] = [icon, title, clock, meter, spinner, stopButton, cancelButton]
         for view in items { row.addArrangedSubview(view) }
         row.translatesAutoresizingMaskIntoConstraints = false
         background.addSubview(row)
-        NSLayoutConstraint.activate([
+        let proportional = [
             row.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 16),
             row.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -14),
-            row.centerYAnchor.constraint(equalTo: background.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 24),
             icon.heightAnchor.constraint(equalToConstant: 26),
             meter.widthAnchor.constraint(equalToConstant: 55),
             meter.heightAnchor.constraint(equalToConstant: 10),
+        ]
+        scaledConstraints = proportional.map { ($0, $0.constant) }
+        buttonSizeConstraints = [
             stopButton.widthAnchor.constraint(equalToConstant: 24),
+            stopButton.heightAnchor.constraint(equalToConstant: 24),
             cancelButton.widthAnchor.constraint(equalToConstant: 24),
+            cancelButton.heightAnchor.constraint(equalToConstant: 24),
+        ]
+        NSLayoutConstraint.activate(proportional + buttonSizeConstraints + [
+            row.centerYAnchor.constraint(equalTo: background.centerYAnchor),
         ])
         screenObserver = DictationObservation(name: NSApplication.didChangeScreenParametersNotification) { [weak self] _ in
             MainActor.assumeIsolated { self?.reposition() }
@@ -191,7 +204,9 @@ final class DictationIndicator: NSObject {
         meter.isHidden = !settings.showLevelMeter || phase != .listening
         meter.doubleValue = min(1, max(0, level))
         stopButton.isHidden = phase != .listening
-        if phase == .preparing || phase == .processing { spinner.startAnimation(nil) }
+        let showsProgress = phase == .preparing || phase == .processing
+        spinner.isHidden = !showsProgress
+        if showsProgress { spinner.startAnimation(nil) }
         else { spinner.stopAnimation(nil) }
         let symbol: String
         switch phase {
@@ -205,8 +220,21 @@ final class DictationIndicator: NSObject {
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: message)
         icon.contentTintColor = phase == .listening ? .systemRed : phase == .failed ? .systemOrange : .controlAccentColor
         panel.alphaValue = settings.indicatorOpacity
-        title.font = .systemFont(ofSize: 13 * settings.indicatorScale, weight: .semibold)
-        clock.font = .monospacedDigitSystemFont(ofSize: 11 * settings.indicatorScale, weight: .medium)
+        let scale = CGFloat(settings.indicatorScale)
+        row.spacing = 10 * scale
+        for (constraint, base) in scaledConstraints { constraint.constant = base * scale }
+        // Small indicators keep usable stop/cancel hit targets while the other
+        // dimensions shrink together with the text and window.
+        for constraint in buttonSizeConstraints { constraint.constant = max(24, 24 * scale) }
+        title.font = .systemFont(ofSize: 13 * scale, weight: .semibold)
+        clock.font = .monospacedDigitSystemFont(ofSize: 11 * scale, weight: .medium)
+        icon.symbolConfiguration = .init(pointSize: 18 * scale, weight: .regular)
+        let buttonSymbols = NSImage.SymbolConfiguration(pointSize: max(11, 13 * scale), weight: .regular)
+        for button in [stopButton, cancelButton] {
+            button.image = button.image?.withSymbolConfiguration(buttonSymbols)
+        }
+        spinner.controlSize = scale >= 1.5 ? .regular : .small
+        panel.contentView?.layer?.cornerRadius = 18 * scale
         if shouldPosition { reposition() }
         panel.orderFrontRegardless()
     }

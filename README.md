@@ -290,6 +290,11 @@ service, while Fands Software LLC is the application's publisher.
 
 ## Build from source
 
+The `feat/local-dictation` branch adds local voice dictation to the macOS and
+Windows apps, plus a Linux desktop companion. For setup, shortcuts, settings
+and desktop limitations in these feature-branch builds, see the
+[local dictation guide](docs/local-dictation.md).
+
 ### macOS
 
 The macOS app is one Swift 6 package. SwiftPM builds the executable; `make app`
