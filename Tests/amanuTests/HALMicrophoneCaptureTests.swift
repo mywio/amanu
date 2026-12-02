@@ -56,8 +56,8 @@ struct HALMicrophoneCaptureTests {
             now: start.addingTimeInterval(25)))
     }
 
-    @Test("A native 48 kHz stereo stream can be downmixed into mono PCM")
-    func coreAudioDownmix() throws {
+    @Test("Either native stereo microphone channel survives mono conversion", arguments: [0, 1])
+    func coreAudioDownmix(activeChannel: Int) throws {
         let native = try #require(AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: 48_000,
@@ -67,17 +67,17 @@ struct HALMicrophoneCaptureTests {
         let mono = try #require(
             HALMicrophoneCapture.monoOutputFormat(from: native, existingSampleRate: nil)
         )
-        let converter = try #require(AVAudioConverter(from: native, to: mono))
+        let converter = try #require(HALMicrophoneCapture.monoConverter(from: native, to: mono))
         let input = try #require(AVAudioPCMBuffer(pcmFormat: native, frameCapacity: 1024))
         input.frameLength = 1024
         for index in 0..<1024 {
-            input.floatChannelData![0][index] = 0.25
-            input.floatChannelData![1][index] = 0.75
+            input.floatChannelData![0][index] = activeChannel == 0 ? 0.5 : 0
+            input.floatChannelData![1][index] = activeChannel == 1 ? 0.5 : 0
         }
         let output = try #require(AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 1024))
         try converter.convert(to: output, from: input)
         #expect(output.frameLength > 0)
         #expect(output.format.channelCount == 1)
-        #expect(try #require(AudioLevel.peak(of: output)) > 0)
+        #expect(try #require(AudioLevel.peak(of: output)) > 0.1)
     }
 }

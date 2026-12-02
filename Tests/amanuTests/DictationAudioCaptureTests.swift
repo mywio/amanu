@@ -38,8 +38,8 @@ struct DictationAudioCaptureTests {
         #expect(buffer.snapshot.sampleCount == 0)
     }
 
-    @Test("Native stereo is downmixed and resampled for the dictation buffer")
-    func nativeStereoConversion() throws {
+    @Test("Native stereo preserves either microphone channel at 16 kHz", arguments: [0, 1])
+    func nativeStereoConversion(activeChannel: Int) throws {
         let native = try #require(AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
             channels: 2, interleaved: false))
@@ -48,10 +48,10 @@ struct DictationAudioCaptureTests {
         let input = try #require(AVAudioPCMBuffer(pcmFormat: native, frameCapacity: 48_000))
         input.frameLength = 48_000
         for index in 0..<48_000 {
-            input.floatChannelData![0][index] = 0.25
-            input.floatChannelData![1][index] = 0.75
+            input.floatChannelData![0][index] = activeChannel == 0 ? 0.5 : 0
+            input.floatChannelData![1][index] = activeChannel == 1 ? 0.5 : 0
         }
-        let converter = try #require(AVAudioConverter(from: native, to: target))
+        let converter = try #require(HALMicrophoneCapture.monoConverter(from: native, to: target))
         let output = try #require(AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 16_256))
         final class Feed: @unchecked Sendable { var supplied = false }
         let feed = Feed()
@@ -73,7 +73,11 @@ struct DictationAudioCaptureTests {
         let samples = buffer.takeSamples()
         #expect(samples.count >= 15_900 && samples.count <= 16_000)
         let settled = samples.dropFirst(1_000).prefix(10_000)
-        #expect(abs(settled.reduce(0, +) / Float(settled.count) - 0.5) < 0.02)
+        #expect(settled.allSatisfy(\.isFinite))
+        let mean = settled.reduce(0, +) / Float(settled.count)
+        // Core Audio chooses the mix coefficients. Either isolated channel
+        // must remain audible instead of being dropped by channel remapping.
+        #expect(mean > 0.1 && mean < 0.55)
     }
 
     @Test("Explicit microphone exclusions cannot fall back silently")

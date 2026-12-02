@@ -25,9 +25,15 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v6
-      - name: Compile and test dictation
-        run: swift test --no-parallel --filter 'Dictation|WhisperEngineTests|GigaAMEngineTests'
+      - name: Compile application and test targets
+        id: build
+        run: swift build --build-tests
+      - name: Test dictation
+        timeout-minutes: 5
+        run: swift test --skip-build --no-parallel --filter 'Dictation|HALMicrophoneCaptureTests|WhisperEngineTests|GigaAMEngineTests'
       - name: Render dictation settings and indicator
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
         run: |
           mkdir -p "$RUNNER_TEMP/dictation-shots"
           swift test --skip-build --no-parallel --filter 'WindowShots/dictation'
