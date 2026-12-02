@@ -20,6 +20,7 @@ internal sealed class DictationSettingsPane
     private readonly CheckBox timer = new() { Content = "Show elapsed time" }, meter = new() { Content = "Show microphone level" }, cues = new() { Content = "Play recording sounds" };
     private readonly Button shortcut = new(), cancelShortcut = new(), prepare;
     private readonly Button save;
+    private readonly Button copyLast;
     private DictationShortcut shortcutValue, cancelValue;
     private Button? recordingShortcut;
 
@@ -34,6 +35,9 @@ internal sealed class DictationSettingsPane
         View.Children.Add(Ui.Heading("Local dictation"));
         View.Children.Add(Ui.Detail("Speak, stop, and receive text. Microphone audio stays in memory and is discarded after transcription or cancellation. Dictation does not create a recording or transcript history."));
         status.Margin = new Thickness(0, 12, 0, 14); View.Children.Add(status);
+        copyLast = Ui.Button("Copy last dictation", async () => await controller.CopyLastAsync());
+        View.Children.Add(Ui.Box(Ui.Row(null, Ui.Title("Last dictation"),
+            Ui.Detail("The latest recognized text is kept in memory until Amanu quits or another dictation replaces it. If a meeting interrupts you, capture stops and the captured speech finishes to the clipboard without pasting into the call."), copyLast)));
         View.Children.Add(controls);
         controls.Children.Add(Ui.Section("Dictation", Ui.Box(Ui.Row(enabled, Ui.Title("Available everywhere"), Ui.Detail("Use your shortcut in another app. A model is downloaded once; recognition then runs on this computer.")))));
 
@@ -202,6 +206,7 @@ internal sealed class DictationSettingsPane
     {
         status.Text = controller.Store.Error ?? controller.Status;
         controls.IsEnabled = !controller.IsBusy; save.IsEnabled = !controller.IsBusy;
+        copyLast.IsEnabled = controller.LastText is not null;
         prepare.Content = controller.ModelReady ? "Save & verify model" : "Save & download model";
         // Position changes are made by dragging the live indicator, outside this pane.
         var settings = controller.Settings;

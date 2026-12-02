@@ -5,13 +5,31 @@ import AppKit
 /// request invalidates every asynchronous result from the previous one.
 @MainActor
 final class DictationCoordinator {
+    /// Capture, recognition and delivery already expose their own test seams.
+    /// Omitting these peripheral controls lets the same coordinator run without
+    /// registering global keys or presenting windows.
+    @MainActor
+    struct Controls {
+        var shortcut: DictationShortcut? = nil
+        var cancelShortcut: DictationShortcut? = nil
+        var indicator: DictationIndicator? = nil
+        var preview: DictationIndicator? = nil
+
+        static var live: Controls {
+            Controls(shortcut: .init(), cancelShortcut: .init(), indicator: .init(), preview: .init())
+        }
+    }
+
     private let capture: DictationAudioCapture
     private let transcriber: DictationTranscriber
     private let delivery: DictationTextDelivery
-    private let shortcut = DictationShortcut()
-    private let cancelShortcut = DictationShortcut()
-    private let indicator = DictationIndicator()
-    private let preview = DictationIndicator()
+    private let shortcut: DictationShortcut?
+    private let cancelShortcut: DictationShortcut?
+    private let indicator: DictationIndicator?
+    private let preview: DictationIndicator?
+    private let requestMicrophoneAccess: @MainActor () async -> Bool
+    private let cuePlayer: (@MainActor (String, DictationSettings) -> Double)?
+    private let preferencesURL: URL
     private var preferences = DictationSettings.defaults
     private var sessionSettings = DictationSettings.defaults
     private var target: DictationTextDelivery.Target?
@@ -26,6 +44,8 @@ final class DictationCoordinator {
     private var recordingShortcut = false
     private var shortcutHeld = false
     private var startedFromHoldShortcut = false
+    private var interruptedByMeeting = false
+    private var handingOffToMeeting = false
     private var cue: NSSound?
     private var activity: NSObjectProtocol?
     private(set) var phase: DictationPhase = .idle
@@ -40,19 +60,30 @@ final class DictationCoordinator {
     var isBusy: Bool { phase.isBusy }
 
     init(capture: DictationAudioCapture = .init(), transcriber: DictationTranscriber = .init(),
-         delivery: DictationTextDelivery = .init()) {
+         delivery: DictationTextDelivery = .init(), controls: Controls = .live,
+         microphoneAccess: (@MainActor () async -> Bool)? = nil,
+         cuePlayer: (@MainActor (String, DictationSettings) -> Double)? = nil) {
         self.capture = capture
         self.transcriber = transcriber
         self.delivery = delivery
-        shortcut.onPress = { [weak self] in self?.shortcutPressed() }
-        shortcut.onRelease = { [weak self] in self?.shortcutReleased() }
-        cancelShortcut.onPress = { [weak self] in self?.cancel() }
-        indicator.onStop = { [weak self] in self?.stop() }
-        indicator.onCancel = { [weak self] in self?.cancel() }
-        indicator.onMove = { [weak self] position in self?.savePosition(position) }
-        preview.onMove = { [weak self] position in self?.savePosition(position) }
-        preview.onCancel = { [weak self] in self?.preview.hide() }
-        preview.onStop = { [weak self] in self?.preview.hide() }
+        shortcut = controls.shortcut
+        cancelShortcut = controls.cancelShortcut
+        indicator = controls.indicator
+        preview = controls.preview
+        requestMicrophoneAccess = microphoneAccess ?? Self.microphoneAccess
+        self.cuePlayer = cuePlayer
+        // NotificationCenter callbacks do not inherit the initiating task's
+        // Home, so keep the coordinator attached to its original preferences.
+        preferencesURL = DictationSettingsStore.path
+        shortcut?.onPress = { [weak self] in self?.shortcutPressed() }
+        shortcut?.onRelease = { [weak self] in self?.shortcutReleased() }
+        cancelShortcut?.onPress = { [weak self] in self?.cancel() }
+        indicator?.onStop = { [weak self] in self?.stop() }
+        indicator?.onCancel = { [weak self] in self?.cancel() }
+        indicator?.onMove = { [weak self] position in self?.savePosition(position) }
+        preview?.onMove = { [weak self] position in self?.savePosition(position) }
+        preview?.onCancel = { [weak self] in self?.preview?.hide() }
+        preview?.onStop = { [weak self] in self?.preview?.hide() }
     }
 
     func activate() {
@@ -67,15 +98,15 @@ final class DictationCoordinator {
     func shutdown() {
         running = false
         cancel(showMessage: false)
-        shortcut.unregister()
-        cancelShortcut.unregister()
-        preview.hide()
+        shortcut?.unregister()
+        cancelShortcut?.unregister()
+        preview?.hide()
         settingsObserver = nil
     }
 
     func reloadSettings() {
         do {
-            let next = try DictationSettingsStore.read()
+            let next = try DictationSettingsStore.read(from: preferencesURL)
             let changedShortcut = next.shortcut != preferences.shortcut
                 || next.cancelShortcut != preferences.cancelShortcut
                 || next.shortcutMode != preferences.shortcutMode
@@ -87,14 +118,14 @@ final class DictationCoordinator {
             }
             if changedRecognition && !phase.isBusy { unloadModel() }
             if !phase.isBusy || changedShortcut { registerShortcuts() }
-            if indicator.isVisible { present() }
-            if preview.isVisible { showPreview() }
+            if indicator?.isVisible == true { present() }
+            if preview?.isVisible == true { showPreview() }
             if !phase.isBusy { onStateChange?(phase, message) }
         } catch {
             cancel(showMessage: false)
             preferences.enabled = false
-            shortcut.unregister()
-            cancelShortcut.unregister()
+            shortcut?.unregister()
+            cancelShortcut?.unregister()
             setStatus(.failed, localised("Cannot read dictation settings: ", "Не удалось прочитать настройки диктовки: ")
                 + String(describing: error), showIndicator: false)
         }
@@ -104,8 +135,8 @@ final class DictationCoordinator {
         recordingShortcut = suspended
         if suspended {
             cancel(showMessage: false)
-            shortcut.unregister()
-            cancelShortcut.unregister()
+            shortcut?.unregister()
+            cancelShortcut?.unregister()
         } else { registerShortcuts() }
     }
 
@@ -129,11 +160,13 @@ final class DictationCoordinator {
                                         "Завершите запись встречи перед диктовкой."))
             return
         }
-        preview.hide()
+        preview?.hide()
         dismissTask?.cancel()
         idleTask?.cancel()
-        lastText = nil
+        // Keep the previous completed text recoverable until recognition
+        // produces its replacement, including if preparation is interrupted.
         sessionSettings = preferences
+        interruptedByMeeting = false
         startedFromHoldShortcut = fromShortcut && preferences.shortcutMode == .hold
         target = delivery.captureTarget()
         epoch &+= 1
@@ -141,6 +174,7 @@ final class DictationCoordinator {
         let settings = sessionSettings
         let previousRelease = releaseTask
         setStatus(.preparing, localised("Preparing local model…", "Подготовка локальной модели…"))
+        guard epoch == request, phase == .preparing else { return }
         task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -148,7 +182,7 @@ final class DictationCoordinator {
                 try check(request)
                 try DictationTranscriber.validate(language: DictationTranscriber.normalizedLanguage(settings.language),
                                                  for: settings.model)
-                guard await microphoneAccess() else {
+                guard await requestMicrophoneAccess() else {
                     throw DictationSettings.Invalid(description: localised(
                         "Allow Amanu in System Settings → Privacy & Security → Microphone.",
                         "Разрешите микрофон для Amanu в настройках конфиденциальности macOS."))
@@ -166,11 +200,15 @@ final class DictationCoordinator {
                 try check(request)
                 guard isMeetingRecording?() != true else { throw CancellationError() }
                 onCaptureChange?(true)
+                // Suspending other audio controls can synchronously start a
+                // meeting. Its handoff must win before this opens the mic.
+                try check(request)
+                guard isMeetingRecording?() != true else { throw CancellationError() }
                 try capture.start(settings: settings)
                 activity = ProcessInfo.processInfo.beginActivity(
                     options: [.userInitiated, .idleSystemSleepDisabled], reason: "Amanu is listening for dictation")
                 setStatus(.listening, localised("Listening", "Слушаю"))
-                startTimer()
+                if epoch == request && phase == .listening { startTimer() }
             } catch is CancellationError {
                 if epoch == request { cancel(showMessage: false) }
             } catch {
@@ -181,16 +219,21 @@ final class DictationCoordinator {
 
     func stop() {
         guard phase == .listening else { return }
+        // Leave listening before draining or notifying observers. A duplicate
+        // or reentrant meeting callback must not stop/decode this utterance twice.
+        phase = .processing
+        let request = epoch
         ticker?.invalidate()
         ticker = nil
         let samples = capture.stop()
         finishCapture()
+        guard epoch == request else { return }
         if let error = capture.failure { fail(error); return }
         let settings = sessionSettings
-        _ = playCue(settings.stopSound, settings: settings)
-        let request = epoch
+        if !interruptedByMeeting { _ = playCue(settings.stopSound, settings: settings) }
         let destination = target
         setStatus(.processing, localised("Transcribing locally…", "Локальная расшифровка…"))
+        guard epoch == request, phase == .processing else { return }
         task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -200,7 +243,10 @@ final class DictationCoordinator {
                 if text.isEmpty {
                     setStatus(.completed, localised("No speech detected", "Речь не обнаружена"))
                 } else if let destination {
-                    let result = delivery.deliver(text, mode: settings.outputMode, target: destination)
+                    // A meeting can arrive after stop(), while recognition is
+                    // already running. Read the handoff flag only at delivery.
+                    let mode: DictationOutputMode = interruptedByMeeting ? .clipboard : settings.outputMode
+                    let result = delivery.deliver(text, mode: mode, target: destination)
                     lastText = text
                     setStatus(result.copied ? .completed : .failed, result.message)
                 }
@@ -230,18 +276,38 @@ final class DictationCoordinator {
         target = nil
         shortcutHeld = false
         startedFromHoldShortcut = false
+        interruptedByMeeting = false
         unloadModel()
         phase = .idle
         message = showMessage ? localised("Dictation cancelled", "Диктовка отменена") : ""
-        indicator.hide()
+        indicator?.hide()
         onStateChange?(phase, message)
     }
 
-    /// Opening an actual meeting takes precedence over optional dictation.
-    /// The microphone is stopped synchronously before the meeting opens it.
+    /// Release the microphone before the meeting opens it, but finish any
+    /// captured speech. The call may move focus, so its result is clipboard-only.
     func meetingWillStart() {
-        if phase == .preparing || phase == .listening { cancel() }
-        preview.hide()
+        guard !handingOffToMeeting else { return }
+        handingOffToMeeting = true
+        defer { handingOffToMeeting = false }
+        preview?.hide()
+        switch phase {
+        case .preparing:
+            // There are no samples yet, and the pending start must not open
+            // the microphone after model preparation or permission completes.
+            cancel(showMessage: false)
+        case .listening:
+            interruptedByMeeting = true
+            cue?.stop()
+            cue = nil
+            stop()
+        case .processing:
+            interruptedByMeeting = true
+            cue?.stop()
+            cue = nil
+        default:
+            break
+        }
     }
 
     func prepareModel() {
@@ -254,6 +320,7 @@ final class DictationCoordinator {
         let model = preferences.model
         let previousRelease = releaseTask
         setStatus(.preparing, localised("Preparing local model…", "Подготовка локальной модели…"))
+        guard epoch == request, phase == .preparing else { return }
         task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -286,25 +353,25 @@ final class DictationCoordinator {
 
     func showPreview() {
         guard !phase.isBusy else { present(); return }
-        preview.show(phase: .listening, message: localised("Drag to position", "Перетащите индикатор"),
+        preview?.show(phase: .listening, message: localised("Drag to position", "Перетащите индикатор"),
                      elapsed: 12, level: 0.55, settings: preferences)
         // Preview stays until dismissed so positioning does not race a timer.
     }
 
-    func hidePreview() { preview.hide() }
+    func hidePreview() { preview?.hide() }
 
     private func registerShortcuts() {
         guard running, !recordingShortcut, preferences.enabled else {
-            shortcut.unregister()
-            cancelShortcut.unregister()
+            shortcut?.unregister()
+            cancelShortcut?.unregister()
             return
         }
         do {
-            try shortcut.register(preferences.shortcut)
-            try cancelShortcut.register(preferences.cancelShortcut)
+            try shortcut?.register(preferences.shortcut)
+            try cancelShortcut?.register(preferences.cancelShortcut)
         } catch {
-            shortcut.unregister()
-            cancelShortcut.unregister()
+            shortcut?.unregister()
+            cancelShortcut?.unregister()
             setStatus(.failed, (error as? LocalizedError)?.errorDescription ?? String(describing: error),
                       showIndicator: false)
         }
@@ -369,7 +436,7 @@ final class DictationCoordinator {
     }
 
     private func present() {
-        indicator.show(phase: phase, message: message, elapsed: capture.elapsedSeconds,
+        indicator?.show(phase: phase, message: message, elapsed: capture.elapsedSeconds,
                        level: capture.level, settings: preferences)
     }
 
@@ -378,7 +445,7 @@ final class DictationCoordinator {
         guard epoch == request, running else { throw CancellationError() }
     }
 
-    private func microphoneAccess() async -> Bool {
+    private static func microphoneAccess() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: return true
         case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
@@ -388,8 +455,9 @@ final class DictationCoordinator {
 
     @discardableResult
     private func playCue(_ name: String, settings: DictationSettings) -> Double {
-        guard settings.audioCuesEnabled, settings.cueVolume > 0,
-              let sound = NSSound(named: NSSound.Name(name)) else { return 0 }
+        guard settings.audioCuesEnabled, settings.cueVolume > 0 else { return 0 }
+        if let cuePlayer { return cuePlayer(name, settings) }
+        guard let sound = NSSound(named: NSSound.Name(name)) else { return 0 }
         cue?.stop()
         sound.volume = Float(settings.cueVolume)
         cue = sound
@@ -399,11 +467,11 @@ final class DictationCoordinator {
 
     private func savePosition(_ position: DictationIndicatorPosition) {
         do {
-            var settings = try DictationSettingsStore.read()
+            var settings = try DictationSettingsStore.read(from: preferencesURL)
             settings.indicatorPlacement = .custom
             settings.indicatorPosition = position
             settings.indicatorDisplayID = position.displayID
-            try DictationSettingsStore.save(settings)
+            try DictationSettingsStore.save(settings, to: preferencesURL)
         } catch {
             // A failed preference write must not move a live capture out of
             // its listening state and leave it running without a stop path.
@@ -439,7 +507,7 @@ final class DictationCoordinator {
         dismissTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, epoch == request, !phase.isBusy else { return }
-            indicator.hide()
+            indicator?.hide()
         }
     }
 

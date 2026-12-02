@@ -47,9 +47,14 @@ public sealed class RecordingCoordinator(
     private DateTimeOffset? pausedAt;
     private TimeSpan pausedFor;
     private DateTimeOffset? lastTick;
+    private int starting;
 
     public RecordingState State { get; private set; } = RecordingState.Ready;
+    public bool IsStarting => Volatile.Read(ref starting) != 0;
     public AutoRecordPolicy Policy => autoRecord;
+
+    /// <summary>Release another microphone user before either manual or automatic capture opens it.</summary>
+    public Func<CancellationToken, Task>? BeforeCaptureStart { get; set; }
 
     public event EventHandler<RecordingState>? StateChanged;
     public event EventHandler<CompletedRecording>? RecordingCompleted;
@@ -187,23 +192,30 @@ public sealed class RecordingCoordinator(
     {
         var session = sessions.Start(now, null, trigger, processFamily);
         var captured = wholeSystemAudio?.Invoke() == true ? null : processFamily;
+        Volatile.Write(ref starting, 1);
         try
         {
-            await capture.StartAsync(session, captured, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (BeforeCaptureStart is { } handoff) await handoff(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                await capture.StartAsync(session, captured, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Nothing was recorded, so there is nothing to keep: a folder left
+                // behind would be queued, fail to transcribe, and say so.
+                SessionStore.Discard(session);
+                Publish(RecordingState.Ready);
+                throw;
+            }
+            current = session;
+            pausedAt = null;
+            pausedFor = TimeSpan.Zero;
+            autoRecord.RecordingStarted(now, trigger == SessionTrigger.Manual);
+            Publish(new RecordingState(true, false, now, session.Directory, trigger, processFamily));
         }
-        catch
-        {
-            // Nothing was recorded, so there is nothing to keep: a folder left
-            // behind would be queued, fail to transcribe, and say so.
-            SessionStore.Discard(session);
-            Publish(RecordingState.Ready);
-            throw;
-        }
-        current = session;
-        pausedAt = null;
-        pausedFor = TimeSpan.Zero;
-        autoRecord.RecordingStarted(now, trigger == SessionTrigger.Manual);
-        Publish(new RecordingState(true, false, now, session.Directory, trigger, processFamily));
+        finally { Volatile.Write(ref starting, 0); }
     }
 
     private async Task StopCoreAsync(DateTimeOffset now, string reason, CancellationToken cancellationToken)

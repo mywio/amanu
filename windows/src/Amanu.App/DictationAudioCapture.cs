@@ -6,10 +6,23 @@ using NAudio.Wave;
 namespace Amanu.App;
 
 /// <summary>Microphone-only capture. PCM lives in a bounded RAM buffer and is never written to disk.</summary>
-internal sealed class DictationAudioCapture : IAsyncDisposable
+internal interface IDictationAudioCapture : IAsyncDisposable
+{
+    bool IsFull { get; }
+    double DurationSeconds { get; }
+    float Level { get; }
+    double SecondsSincePacket { get; }
+    Exception? Error { get; }
+    Task StartAsync(string? microphoneId, CancellationToken token);
+    Task<DictationAudio> FinishAsync();
+}
+
+internal sealed class DictationAudioCapture : IDictationAudioCapture
 {
     private readonly DictationBuffer buffer;
+    private readonly Lock lifecycle = new();
     private readonly TaskCompletionSource stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Task? startup, shutdown;
     private WasapiRecorder? recorder;
     private MMDevice? device;
     private LiveAudioResampler? resampler;
@@ -24,7 +37,16 @@ internal sealed class DictationAudioCapture : IAsyncDisposable
     public double SecondsSincePacket => Stopwatch.GetElapsedTime(Interlocked.Read(ref lastPacket)).TotalSeconds;
     public Exception? Error => Volatile.Read(ref error);
 
-    public Task StartAsync(string? microphoneId, CancellationToken token) => Task.Run(async () =>
+    public Task StartAsync(string? microphoneId, CancellationToken token)
+    {
+        lock (lifecycle)
+        {
+            if (startup is not null || shutdown is not null) throw new InvalidOperationException("Microphone capture has already started or closed.");
+            return startup = StartDeviceAsync(microphoneId, token);
+        }
+    }
+
+    private Task StartDeviceAsync(string? microphoneId, CancellationToken token) => Task.Run(async () =>
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(microphoneId))
@@ -67,9 +89,21 @@ internal sealed class DictationAudioCapture : IAsyncDisposable
         return buffer.Take();
     }
 
-    private async Task StopDeviceAsync()
+    private Task StopDeviceAsync()
     {
-        if (Interlocked.Exchange(ref stopping, 1) != 0) return;
+        // Every caller must await the same shutdown, including a concurrent app-exit
+        // cleanup. Returning early here could clear the buffer while WASAPI drains.
+        lock (lifecycle) return shutdown ??= StopDeviceCoreAsync(startup);
+    }
+
+    private async Task StopDeviceCoreAsync(Task? pendingStart)
+    {
+        Interlocked.Exchange(ref stopping, 1);
+        if (pendingStart is not null)
+        {
+            try { await pendingStart.ConfigureAwait(false); }
+            catch { /* Startup's caller receives its error; release any partially opened device. */ }
+        }
         var current = recorder;
         recorder = null;
         if (current is null) { device?.Dispose(); device = null; return; }
@@ -84,8 +118,8 @@ internal sealed class DictationAudioCapture : IAsyncDisposable
             finally
             {
                 current.DataAvailable -= OnData;
-                await current.DisposeAsync().ConfigureAwait(false);
-                device?.Dispose(); device = null;
+                try { await current.DisposeAsync().ConfigureAwait(false); }
+                finally { device?.Dispose(); device = null; }
             }
         }).ConfigureAwait(false);
     }

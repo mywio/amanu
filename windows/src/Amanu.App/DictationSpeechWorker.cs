@@ -7,7 +7,15 @@ using Amanu.Core.Dictation;
 namespace Amanu.App;
 
 /// <summary>Separate process for native inference; cancellation terminates it, including a stuck native decoder.</summary>
-internal sealed class DictationSpeechWorker : IAsyncDisposable
+internal interface IDictationSpeechWorker : IAsyncDisposable
+{
+    string ModelKey { get; }
+    DateTimeOffset LastUsed { get; }
+    Task<string> TranscribeAsync(DictationAudio audio, CancellationToken token);
+    void Cancel();
+}
+
+internal sealed class DictationSpeechWorker : IDictationSpeechWorker
 {
     private const string Prefix = "AmanuDictation:";
     private readonly Process process;

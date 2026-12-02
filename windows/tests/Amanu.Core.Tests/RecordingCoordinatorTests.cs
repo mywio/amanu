@@ -209,6 +209,73 @@ public sealed class RecordingCoordinatorTests
 
     private static AudioObservation Released(DateTimeOffset at) => new(at, false, null, false, false);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Manual_and_automatic_capture_await_microphone_handoff_with_a_start_reservation(bool automatic)
+    {
+        using var root = new TemporaryDirectory();
+        var capture = new InspectableCapture();
+        await using var coordinator = Coordinator(root.Path, capture);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.BeforeCaptureStart = async token =>
+        {
+            Assert.True(coordinator.IsStarting);
+            entered.SetResult();
+            await released.Task.WaitAsync(token);
+        };
+        if (automatic) await coordinator.ObserveAsync(Observation(Started, "Zoom.exe"));
+        var start = automatic
+            ? coordinator.ObserveAsync(Observation(Started.AddSeconds(12), "Zoom.exe"))
+            : coordinator.StartManualAsync(Started);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Null(capture.StartedSession);
+            Assert.True(coordinator.IsStarting);
+            Assert.False(coordinator.State.IsRecording);
+        }
+        finally
+        {
+            released.TrySetResult();
+            await start.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        Assert.NotNull(capture.StartedSession);
+        Assert.True(coordinator.State.IsRecording);
+        Assert.False(coordinator.IsStarting);
+    }
+
+    [Fact]
+    public async Task Handoff_failure_releases_start_reservation_and_leaves_capture_closed()
+    {
+        using var root = new TemporaryDirectory();
+        var capture = new InspectableCapture();
+        await using var coordinator = Coordinator(root.Path, capture);
+        coordinator.BeforeCaptureStart = _ => Task.FromException(new IOException("microphone did not close"));
+        await Assert.ThrowsAsync<IOException>(() => coordinator.StartManualAsync(Started));
+        Assert.False(coordinator.IsStarting);
+        Assert.False(coordinator.State.IsRecording);
+        Assert.Null(capture.StartedSession);
+        Assert.Empty(Directory.GetDirectories(root.Path));
+        coordinator.BeforeCaptureStart = null;
+        await coordinator.StartManualAsync(Started);
+        Assert.True(coordinator.State.IsRecording);
+    }
+
+    [Fact]
+    public async Task A_subscriber_failure_after_capture_start_does_not_discard_the_running_session()
+    {
+        using var root = new TemporaryDirectory();
+        var capture = new InspectableCapture();
+        await using var coordinator = Coordinator(root.Path, capture);
+        coordinator.StateChanged += (_, state) => { if (state.IsRecording) throw new InvalidOperationException("subscriber"); };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.StartManualAsync(Started));
+        Assert.True(coordinator.State.IsRecording);
+        Assert.False(coordinator.IsStarting);
+        Assert.True(Directory.Exists(capture.StartedSession!.Directory));
+    }
+
     private static RecordingCoordinator Coordinator(string root, InspectableCapture capture)
     {
         var options = new AutoRecordOptions(

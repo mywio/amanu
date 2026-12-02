@@ -28,9 +28,9 @@ jobs:
       - name: Compile application and test targets
         id: build
         run: swift build --build-tests
-      - name: Test dictation
-        timeout-minutes: 5
-        run: swift test --skip-build --no-parallel --filter 'Dictation|HALMicrophoneCaptureTests|WhisperEngineTests|GigaAMEngineTests'
+      - name: Test application and dictation
+        timeout-minutes: 10
+        run: swift test --skip-build --no-parallel
       - name: Render dictation settings and indicator
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 5

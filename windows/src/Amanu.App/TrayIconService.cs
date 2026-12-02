@@ -28,6 +28,7 @@ internal sealed class TrayIconService : IDisposable
     private readonly MenuItem pauseItem = new();
     private readonly MenuItem dictationItem = new();
     private readonly MenuItem cancelDictationItem = new() { Header = "Cancel dictation" };
+    private readonly MenuItem copyDictationItem = new() { Header = "Copy last dictation" };
     private readonly MenuItem autoRecordItem = new() { Header = T("Record meetings automatically", "Записывать встречи автоматически"), IsCheckable = true };
     private readonly ContextMenu menu = new();
     private readonly System.Windows.Threading.DispatcherTimer clock = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -53,8 +54,10 @@ internal sealed class TrayIconService : IDisposable
         menu.Items.Add(new Separator());
         dictationItem.Click += async (_, _) => { if (App.Dictation is { } dictation) await dictation.ToggleAsync(); };
         cancelDictationItem.Click += (_, _) => App.Dictation?.Cancel();
+        copyDictationItem.Click += async (_, _) => { if (App.Dictation is { } dictation) await dictation.CopyLastAsync(); };
         menu.Items.Add(dictationItem);
         menu.Items.Add(cancelDictationItem);
+        menu.Items.Add(copyDictationItem);
         menu.Items.Add(Item("Dictation settings…", () => App.ShowSettings(2)));
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(T("Show Amanu window", "Показать окно Amanu"), window.Reveal));
@@ -146,6 +149,7 @@ internal sealed class TrayIconService : IDisposable
         dictationItem.InputGestureText = dictation?.Settings.Shortcut.Display ?? "";
         cancelDictationItem.IsEnabled = dictation?.IsBusy == true;
         cancelDictationItem.InputGestureText = dictation?.Settings.CancelShortcut.Display ?? "";
+        copyDictationItem.IsEnabled = dictation?.LastText is not null;
         icon.Visible = runtime.Settings.TrayIcon;
         icon.Icon = state.IsPaused ? pausedIcon : state.IsRecording || dictation?.IsListening == true ? recordingIcon : idleIcon;
         var tooltip = state.IsRecording ? $"Amanu — {display.Heading} · {display.Elapsed}" : $"Amanu — {display.Heading}";

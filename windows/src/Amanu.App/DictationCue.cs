@@ -5,11 +5,15 @@ namespace Amanu.App;
 
 internal static class DictationCue
 {
-    // Generated in memory; PlaySound's synchronous call keeps the pinned buffer alive until playback finishes.
+    private static readonly Lock soundGate = new();
+    private static IntPtr activeSound;
+
+    // Generated in memory and pinned until asynchronous playback is stopped. The
+    // short cue has its own token so a call can silence it without cancelling ASR.
     public static Task PlayAsync(string sound, double volume, CancellationToken token)
     {
         if (sound == "none" || volume == 0) return Task.CompletedTask;
-        return Task.Run(() =>
+        return Task.Run(async () =>
         {
             token.ThrowIfCancellationRequested();
             const int rate = 22_050, count = 2_646;
@@ -24,8 +28,36 @@ internal static class DictationCue
                 var frequency = sound == "bright" ? 880 : 520;
                 writer.Write((short)(Math.Sin(2 * Math.PI * frequency * index / rate) * envelope * volume * 10_000));
             }
-            PlaySound(stream.ToArray(), IntPtr.Zero, 0x0004 | 0x0002); // SND_MEMORY | SND_NODEFAULT; synchronous.
+            var pinned = GCHandle.Alloc(stream.ToArray(), GCHandleType.Pinned);
+            var pointer = pinned.AddrOfPinnedObject();
+            void Stop()
+            {
+                lock (soundGate)
+                {
+                    if (activeSound != pointer) return;
+                    PlaySound(IntPtr.Zero, IntPtr.Zero, 0);
+                    activeSound = IntPtr.Zero;
+                }
+            }
+            try
+            {
+                using var registration = token.Register(Stop);
+                try
+                {
+                    lock (soundGate)
+                    {
+                        // Cancellation and native startup are serialized: once a
+                        // handoff cancels the token, playback cannot begin afterward.
+                        token.ThrowIfCancellationRequested();
+                        activeSound = pointer;
+                        PlaySound(pointer, IntPtr.Zero, 0x0001 | 0x0004 | 0x0002); // ASYNC | MEMORY | NODEFAULT
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds((double)count / rate + 0.03), token).ConfigureAwait(false);
+                }
+                finally { Stop(); }
+            }
+            finally { pinned.Free(); }
         }, token);
     }
-    [DllImport("winmm.dll", EntryPoint = "PlaySoundW")] private static extern bool PlaySound(byte[] data, IntPtr module, uint flags);
+    [DllImport("winmm.dll", EntryPoint = "PlaySoundW")] private static extern bool PlaySound(IntPtr data, IntPtr module, uint flags);
 }

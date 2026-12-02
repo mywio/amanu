@@ -69,6 +69,7 @@ public sealed class AmanuRuntime : IAsyncDisposable
         capture = new WindowsAudioCapture();
         coordinator = new RecordingCoordinator(sessions, new AutoRecordPolicy(Options(settings)), capture,
             () => Settings.SystemAudio == "all");
+        coordinator.BeforeCaptureStart = token => BeforeMeetingCapture?.Invoke(token) ?? Task.CompletedTask;
         activityMonitor = new CallActivityMonitor(Matcher(settings));
         httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
         httpClient.DefaultRequestHeaders.UserAgent.ParseAdd($"Amanu-Windows/{AppVersion}");
@@ -161,6 +162,8 @@ public sealed class AmanuRuntime : IAsyncDisposable
 
     public string DataDirectory { get; }
     internal ModelManager DictationModels => models;
+    internal Func<CancellationToken, Task>? BeforeMeetingCapture { get; set; }
+    internal bool MeetingCaptureBusy => coordinator.IsStarting || State.IsRecording;
     public string ConfigPath => store.ConfigPath;
     public string SetupPath { get; }
     public bool IsSetupComplete => File.Exists(SetupPath);

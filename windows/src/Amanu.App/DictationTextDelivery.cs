@@ -49,7 +49,8 @@ internal sealed class DictationTextTarget
         catch (Exception exception) when (exception is ElementNotAvailableException or InvalidOperationException or COMException) { return false; }
     }
 
-    public static async Task<string> DeliverAsync(string text, bool insert, DictationTextTarget? target, CancellationToken token)
+    public static async Task<string> DeliverAsync(string text, bool insert, DictationTextTarget? target, CancellationToken token,
+        Func<bool>? mayInsert = null)
     {
         // Clipboard access is retried for other apps holding it briefly; no transcript is logged or retained as history.
         for (var attempt = 0; ; attempt++)
@@ -58,11 +59,14 @@ internal sealed class DictationTextTarget
             try { Clipboard.SetText(text, TextDataFormat.UnicodeText); break; }
             catch (ExternalException) when (attempt < 4) { await Task.Delay(60, token); }
         }
-        if (!insert) return "Copied to clipboard";
+        if (!insert || mayInsert?.Invoke() == false) return "Copied to clipboard";
         if (target is null) return "Copied — paste into your text field";
         for (var attempt = 0; attempt < 20 && ModifiersDown(); attempt++) await Task.Delay(25, token);
         token.ThrowIfCancellationRequested();
         if (ModifiersDown() || !target.IsStillFocused()) return "Copied — focus changed; paste when ready";
+        // A meeting can start during clipboard retries, modifier release, or the
+        // cross-process focus checks. Consult its reservation just before SendInput.
+        if (mayInsert?.Invoke() == false) return "Copied — meeting started; paste when ready";
         var input = new[] { Key(0x11, false), Key(0x56, false), Key(0x56, true), Key(0x11, true) };
         if (SendInput((uint)input.Length, input, Marshal.SizeOf<Input>()) != input.Length)
         {

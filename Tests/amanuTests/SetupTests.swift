@@ -762,7 +762,7 @@ struct SetupTests {
         let tabs = try #require(panel.contentView?.allDescendants
             .compactMap { $0 as? NSTabView }.first)
 
-        #expect(tabs.tabViewItems.map(\.label) == ["Setup", "Advanced", "Audio Devices"])
+        #expect(tabs.tabViewItems.map(\.label) == ["Setup", "Advanced", "Audio Devices", "Dictation"])
         // Only the selected tab is in the hierarchy, and setup is the one a
         // person opening settings should land on.
         let cards = panel.contentView?.allDescendants.compactMap { $0 as? ChoiceCard } ?? []

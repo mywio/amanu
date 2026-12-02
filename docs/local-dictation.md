@@ -67,6 +67,12 @@ that permission. A **Paste sent** result means the paste input was sent, not
 that the destination application confirmed receiving it. Check the field;
 the text is also copied for manual paste.
 
+On macOS and Windows, **Copy last dictation** recovers the latest recognized
+text while the app remains running, including after the clipboard is changed
+during a call or an automatic clipboard write fails. Starting or cancelling a
+new utterance keeps the previous result until a new transcription replaces it.
+This recovery copy stays in memory; it does not create a transcript-history file.
+
 ## Make it yours
 
 | Settings | What you can change |
@@ -90,8 +96,18 @@ controls and model choices are not identical across platforms.
 ## Meetings, memory and disk space
 
 On macOS and Windows, meeting recording takes priority: dictation cannot start
-while Amanu is recording a meeting, and starting a meeting stops any dictation
-microphone capture.
+while Amanu is recording a meeting. If a meeting starts while you are speaking,
+dictation releases the microphone and finishes transcribing the speech already
+captured. The result goes to the clipboard so an incoming call cannot redirect
+it into another field. A transcription already in progress also finishes to the
+clipboard. No stop sound is played during this handoff, and dictation does not
+resume automatically after the call. If the model is still preparing and no
+speech has been captured, preparation is cancelled. Explicitly choosing Cancel
+still discards the current utterance.
+
+Meeting audio recording waits only for microphone release. On Windows, optional
+live meeting transcription may wait for the retained dictation to finish using
+the shared speech-processing slot; the meeting audio continues recording.
 
 Dictation creates no audio recording files or transcript history. Captured audio
 lives in memory and is discarded after completion or cancellation. At 16 kHz,
