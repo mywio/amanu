@@ -374,14 +374,14 @@ final class AppController {
         dictation.onOpenSettings = { [weak self] in self?.showDictationSettings() }
         dictation.onCaptureChange = { [weak self] active in
             guard let self, settingsBuilt else { return }
-            if active { settings.suspendAudioPreviewForRecording() }
-            else if !isRecording { settings.recordingDidFinish() }
+            if active { self.settings.suspendAudioPreviewForRecording() }
+            else if !isRecording { self.settings.recordingDidFinish() }
         }
         dictation.onStateChange = { [weak self] phase, message in
             guard let self else { return }
             menuBar.updateDictation(phase: phase, message: message,
                 enabled: DictationSettingsStore.load().enabled, canCopy: dictation.lastText != nil)
-            if settingsBuilt { settings.showDictationStatus(message, busy: phase.isBusy) }
+            if settingsBuilt { self.settings.showDictationStatus(message, busy: phase.isBusy) }
         }
         dictation.activate()
         menuBar.update(state: .idle, elapsed: nil)

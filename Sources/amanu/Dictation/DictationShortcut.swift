@@ -71,7 +71,7 @@ final class DictationShortcut {
         var handler: EventHandlerRef?
         let handlerStatus = InstallEventHandler(
             GetApplicationEventTarget(), dictationHotKeyHandler,
-            UInt32(eventTypes.count), &eventTypes, nil, &handler)
+            eventTypes.count, &eventTypes, nil, &handler)
         guard handlerStatus == noErr, let handler else {
             throw Failure.handler(handlerStatus)
         }
@@ -164,7 +164,7 @@ private func dictationHotKeyHandler(
     var hotKeyID = EventHotKeyID()
     let status = GetEventParameter(
         event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-        nil, UInt32(MemoryLayout<EventHotKeyID>.size), nil, &hotKeyID)
+        nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
     guard status == noErr, hotKeyID.signature == dictationHotKeySignature else {
         return OSStatus(eventNotHandledErr)
     }

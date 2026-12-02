@@ -1,5 +1,7 @@
 import AppKit
-import ApplicationServices
+// The legacy AX option constants are imported as mutable C globals. All access
+// stays on the main actor; this import bridges the SDK's missing annotations.
+@preconcurrency import ApplicationServices
 import Carbon.HIToolbox
 
 @MainActor

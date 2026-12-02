@@ -104,14 +104,11 @@ final class MenuBarController {
 
         menu.addItem(.separator())
 
-        dictationItem.target = self
         dictationItem.action = #selector(dictationClicked)
         menu.addItem(dictationItem)
-        dictationCancelItem.target = self
         dictationCancelItem.action = #selector(dictationCancelClicked)
         dictationCancelItem.isHidden = true
         menu.addItem(dictationCancelItem)
-        dictationCopyItem.target = self
         dictationCopyItem.action = #selector(dictationCopyClicked)
         dictationCopyItem.isEnabled = false
         menu.addItem(dictationCopyItem)
@@ -120,7 +117,6 @@ final class MenuBarController {
         menu.addItem(dictationStatus)
         let dictationSettings = NSMenuItem(title: localised("Dictation settings…", "Настройки диктовки…"),
                                            action: #selector(dictationSettingsClicked), keyEquivalent: "")
-        dictationSettings.target = self
         menu.addItem(dictationSettings)
         menu.addItem(.separator())
 
@@ -222,7 +218,7 @@ final class MenuBarController {
         for item in [
             toggleItem, pauseItem, autoRecordItem, showWindow, openFolder,
             recordings, importItem, settings, setupItem, updatesItem, about, quit,
-            configProblemItem,
+            configProblemItem, dictationItem, dictationCancelItem, dictationCopyItem, dictationSettings,
         ] {
             item.target = self
         }
