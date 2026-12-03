@@ -24,12 +24,12 @@ class MetalTeardownPatchTests(unittest.TestCase):
         self.assertIn(module.NEW, patched)
         self.assertNotIn("GGML_ASSERT([rsets->data count] == 0)", patched)
         self.assertTrue(patched.startswith("// earlier source\n"))
-        self.assertTrue(patched.endswith("return 0;\n}\n"))
+        self.assertTrue(patched.endswith("static const struct { int placeholder; };\n"))
 
     def test_shutdown_order_prevents_race(self):
         text = module.patch_source(self.source)
         function = text.split("void ggml_metal_rsets_free", 1)[1].split(
-            "static enum ggml_metal_device_id", 1
+            "static const struct {", 1
         )[0]
         stop = function.index("atomic_store_explicit(&rsets->d_stop")
         wait = function.index("dispatch_group_wait")
