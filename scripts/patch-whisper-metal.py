@@ -13,7 +13,7 @@ import pathlib
 import sys
 
 START = "void ggml_metal_rsets_free(ggml_metal_rsets_t rsets) {\n"
-END = "\n}\n\nstatic enum ggml_metal_device_id ggml_metal_device_id_parse("
+END = "\n}\n\nstatic const struct {"
 OLD = """void ggml_metal_rsets_free(ggml_metal_rsets_t rsets) {
     if (rsets == NULL) {
         return;
