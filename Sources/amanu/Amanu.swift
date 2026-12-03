@@ -33,6 +33,15 @@ struct Run: ParsableCommand {
 
     @MainActor
     private func runMain() throws {
+        // The prebuilt Whisper/ggml Metal runtime has a process-exit assert
+        // if residency sets survive until static teardown. Install the
+        // supported runtime workaround before any model-preparation task can
+        // initialize its global Metal device.
+        if !WhisperMetalCompatibility.configureBeforeInitialization() {
+            FileHandle.standardError.write(Data(
+                "warning: could not disable Whisper Metal residency sets; "
+                .appending("local Whisper will use CPU to avoid an exit crash\n").utf8))
+        }
         // Someone already recording is the answer to "start amanu": show them
         // its window rather than starting a second recorder beside it.
         if SingleInstance.handOverToRunningCopy() {
