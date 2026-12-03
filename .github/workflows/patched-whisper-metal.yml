@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: whisper-metal-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   source-patch-tests:
     runs-on: ubuntu-latest
