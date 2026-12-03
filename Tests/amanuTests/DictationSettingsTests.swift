@@ -9,6 +9,7 @@ struct DictationSettingsTests {
         let settings = try DictationSettingsStore.read()
         #expect(settings == .defaults)
         #expect(!settings.enabled)
+        #expect(settings.prepareModelInBackground)
         #expect(settings.outputMode == .clipboard)
         #expect(settings.model == .whisperTurbo)
         #expect(!FileManager.default.fileExists(atPath: DictationSettingsStore.path.path))
@@ -20,6 +21,7 @@ struct DictationSettingsTests {
         let meetingConfig = Home.current.configText
         var settings = DictationSettings.defaults
         settings.enabled = true
+        settings.prepareModelInBackground = false
         settings.model = .parakeetV2
         settings.language = "  EN  "
         settings.microphoneUID = "working-mic"
@@ -52,6 +54,7 @@ struct DictationSettingsTests {
         ])
         let settings = try DictationSettingsStore.read()
         #expect(settings.enabled)
+        #expect(settings.prepareModelInBackground)
         #expect(settings.maxBufferMB == 8)
         #expect(settings.model == DictationSettings.defaults.model)
         #expect(settings.shortcut.keyCode == 40)
