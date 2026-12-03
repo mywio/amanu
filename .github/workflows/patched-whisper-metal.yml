@@ -19,7 +19,16 @@ permissions:
   contents: read
 
 jobs:
+  source-patch-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source teardown regression tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_whisper_metal_patch.py'
+
   build-and-test:
+    needs: source-patch-tests
     runs-on: macos-15-intel
     timeout-minutes: 90
     env:
