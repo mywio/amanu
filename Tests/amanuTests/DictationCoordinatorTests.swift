@@ -77,14 +77,12 @@ struct DictationCoordinatorTests {
         #expect(fixture.state.clipboardAttempts == ["The already running decoder finishes."])
     }
 
-    @Test("A meeting cancels pending permission or model preparation before opening the mic",
-          arguments: ["permission", "model"])
-    func preparingHandoffNeverOpensMicrophone(stage: String) async throws {
-        let fixture = try Fixture(blockPermission: stage == "permission", blockPreparation: stage == "model")
+    @Test("A meeting cancels a pending microphone permission request before recording")
+    func permissionHandoffNeverOpensMicrophone() async throws {
+        let fixture = try Fixture(blockPermission: true)
         defer { fixture.shutdown() }
         fixture.coordinator.start()
-        let gate = stage == "permission" ? fixture.permissionGate : fixture.prepareGate
-        try await waitForDictation { gate.hasWaiters }
+        try await waitForDictation { fixture.permissionGate.hasWaiters }
         let coordinator = fixture.coordinator
         fixture.state.onCaptureChange = { [weak coordinator] active in
             if !active { coordinator?.meetingWillStart() }
@@ -95,18 +93,33 @@ struct DictationCoordinatorTests {
         #expect(fixture.coordinator.phase == .idle)
         #expect(fixture.microphone.starts == 0)
 
-        gate.open()
-        if stage == "permission" {
-            try await waitForDictation { fixture.state.permissionReturns == 1 }
-        } else {
-            try await waitForDictation { await fixture.backend.releases == 1 }
-        }
+        fixture.permissionGate.open()
+        try await waitForDictation { fixture.state.permissionReturns == 1 }
         #expect(fixture.coordinator.phase == .idle)
         #expect(fixture.microphone.starts == 0)
         #expect(fixture.state.cues.isEmpty)
         #expect(fixture.state.clipboardAttempts.isEmpty)
         let received = await fixture.backend.samples
         #expect(received.isEmpty)
+    }
+
+    @Test("A cold model loads independently while the microphone captures speech")
+    func backgroundModelPreparationDoesNotDelayListening() async throws {
+        let fixture = try Fixture(blockPreparation: true)
+        defer { fixture.shutdown() }
+        try await waitForDictation { fixture.prepareGate.hasWaiters }
+        try await fixture.startListening()
+        #expect(fixture.coordinator.phase == .listening)
+        #expect(fixture.microphone.starts == 1)
+        fixture.state.meeting = true
+        fixture.coordinator.meetingWillStart()
+        #expect(fixture.coordinator.phase == .processing)
+        #expect(fixture.microphone.stops == 1)
+        fixture.prepareGate.open()
+        try await fixture.complete("The speech survives a cold model and incoming call.")
+        #expect(fixture.coordinator.lastText == "The speech survives a cold model and incoming call.")
+        #expect(fixture.state.pastes.isEmpty)
+        #expect(fixture.state.clipboardAttempts == ["The speech survives a cold model and incoming call."])
     }
 
     @Test("A reentrant meeting handoff wins after capture notification but before mic open")
@@ -156,17 +169,17 @@ struct DictationCoordinatorTests {
         try await fixture.startListening()
         fixture.coordinator.stop()
         try await fixture.complete("Previous completed text")
-        fixture.prepareGate.close()
+        fixture.permissionGate.close()
         fixture.coordinator.start()
-        try await waitForDictation { fixture.prepareGate.hasWaiters }
+        try await waitForDictation { fixture.permissionGate.hasWaiters }
         #expect(fixture.coordinator.lastText == "Previous completed text")
         fixture.coordinator.meetingWillStart()
         fixture.state.clipboard = "Changed elsewhere"
         fixture.coordinator.copyLastText()
         #expect(fixture.state.clipboard == "Previous completed text")
         #expect(fixture.microphone.starts == 1)
-        fixture.prepareGate.open()
-        try await waitForDictation { await fixture.backend.releases == 1 }
+        fixture.permissionGate.open()
+        try await waitForDictation { fixture.state.permissionReturns >= 2 }
         #expect(fixture.microphone.starts == 1)
     }
 
