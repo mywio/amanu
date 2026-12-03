@@ -38,9 +38,9 @@ struct Run: ParsableCommand {
         // supported runtime workaround before any model-preparation task can
         // initialize its global Metal device.
         if !WhisperMetalCompatibility.configureBeforeInitialization() {
-            FileHandle.standardError.write(Data(
-                "warning: could not disable Whisper Metal residency sets; "
-                .appending("local Whisper will use CPU to avoid an exit crash\n").utf8))
+            let warning = "warning: could not disable Whisper Metal residency sets; "
+                + "local Whisper will use CPU to avoid an exit crash\n"
+            FileHandle.standardError.write(Data(warning.utf8))
         }
         // Someone already recording is the answer to "start amanu": show them
         // its window rather than starting a second recorder beside it.
