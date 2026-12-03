@@ -204,6 +204,10 @@ final class DictationSettingsPane: NSObject, NSTextFieldDelegate {
         refresh.bezelStyle = .rounded
         add(section(localised("Speech recognition", "Распознавание речи"), [
             toggle(localised("Enable dictation", "Включить диктовку"), id: "dictation.enabled", key: \.enabled),
+            toggle(localised("Prepare model in background", "Готовить модель в фоне"),
+                   id: "dictation.background-prepare", key: \.prepareModelInBackground),
+            note(localised("Start speaking while recognition loads. When enabled, Amanu also warms the model after launch or model changes.",
+                           "Начинайте говорить, пока модель загружается. Amanu также готовит модель после запуска или смены модели.")),
             row(localised("Local model", "Локальная модель"), control: model),
             row(localised("Language", "Язык"), control: language),
             note(localised("Use auto, or a language code such as en, de or fr.", "Укажите auto или код языка, например en, de или fr.")),
