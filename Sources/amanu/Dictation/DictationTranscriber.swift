@@ -94,7 +94,11 @@ actor DictationTranscriber {
         }
         let oldBackend = replacing ? cachedBackend : nil
         let previous = operation
-        previous?.cancel()
+        // A warm-up for the *same* model may be preparing the weights when
+        // recording stops. Do not cancel it: queue decoding behind it and
+        // reuse the initialized backend. Actual model switches still cancel
+        // stale work and wait for cleanup before loading new weights.
+        if replacing { previous?.cancel() }
         generation &+= 1
         let request = generation
         cachedBackend = backend
