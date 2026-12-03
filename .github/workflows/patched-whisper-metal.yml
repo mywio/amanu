@@ -26,6 +26,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Source teardown regression tests
         run: python3 -m unittest discover -s scripts/tests -p 'test_whisper_metal_patch.py'
+      - name: Apply backport to exact upstream commit and reject leftover assertion
+        run: |
+          SRC="$RUNNER_TEMP/ggml-metal-device.m"
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://raw.githubusercontent.com/ggml-org/whisper.cpp/927cfce34f31707e17f2bff35c349632fb9e2c3a/ggml/src/ggml-metal/ggml-metal-device.m' \
+            -o "$SRC"
+          python3 scripts/patch-whisper-metal.py "$SRC"
+          python3 scripts/patch-whisper-metal.py "$SRC"
+          ! grep -Fq 'GGML_ASSERT([rsets->data count] == 0)' "$SRC"
+          grep -Fq '[rset endResidency]' "$SRC"
+          grep -Fq '[rset removeAllAllocations]' "$SRC"
 
   build-and-test:
     needs: source-patch-tests
