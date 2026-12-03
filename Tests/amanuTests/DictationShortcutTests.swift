@@ -1,7 +1,9 @@
+import AppKit
 import Carbon
 import Testing
 @testable import amanu
 
+@Suite(.serialized)
 struct DictationShortcutTests {
     @Test("Holding a dictation shortcut produces one press and one release")
     func ignoresRepeatedEdges() {
@@ -25,6 +27,41 @@ struct DictationShortcutTests {
         let nextPress = state.receive(.press)
         #expect(!orphanRelease)
         #expect(nextPress)
+    }
+
+    @Test("Start and Cancel share one Carbon handler across independent re-registration")
+    @MainActor
+    func registersTwoHotKeysWithoutDuplicateHandler() throws {
+        _ = NSApplication.shared
+        // Not the user's configured shortcut: this test must work while
+        // their installed Amanu instance is running and holding its own keys.
+        let firstBinding = DictationShortcutBinding(
+            keyCode: UInt32(kVK_F17),
+            modifiers: UInt32(controlKey | optionKey | cmdKey | shiftKey),
+            keyLabel: "F17"
+        )
+        let secondBinding = DictationShortcutBinding(
+            keyCode: UInt32(kVK_F18),
+            modifiers: UInt32(controlKey | optionKey | cmdKey | shiftKey),
+            keyLabel: "F18"
+        )
+        let first = DictationShortcut()
+        let second = DictationShortcut()
+        defer { first.unregister(); second.unregister() }
+
+        try first.register(firstBinding)
+        try second.register(secondBinding)  // used to fail with OSStatus -9866
+
+        // Removing one binding must keep the shared handler alive for the
+        // other; removing the last must permit installation on a fresh start.
+        first.unregister()
+        try first.register(firstBinding)
+        second.unregister()
+        try second.register(secondBinding)
+        first.unregister()
+        second.unregister()
+        try first.register(firstBinding)
+        try second.register(secondBinding)
     }
 
     @Test("A global dictation shortcut cannot consume unmodified typing")
