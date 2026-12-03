@@ -103,6 +103,7 @@ grep -q "_whisper_init_from_file_with_params" "$TEMP/symbols.txt"
 
 ARCHIVE="$DEST/whisper-b5130-metal-teardown-p1-xcframework.zip"
 (cd "$TEMP" && zip -q -y -r "$ARCHIVE" whisper.xcframework)
-shasum -a 256 "$ARCHIVE" | tee "$DEST/SHA256SUMS"
+archive_sha="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+printf '%s  %s\n' "$archive_sha" "$(basename "$ARCHIVE")" | tee "$DEST/SHA256SUMS"
 swift package compute-checksum "$ARCHIVE" | tee "$DEST/swift-package-checksum.txt"
 echo "Built native patched Whisper artifact: $ARCHIVE"
