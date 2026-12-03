@@ -35,6 +35,7 @@ final class DictationCoordinator {
     private var target: DictationTextDelivery.Target?
     private var task: Task<Void, Never>?
     private var releaseTask: Task<Void, Never>?
+    private var warmupTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
     private var dismissTask: Task<Void, Never>?
     private var ticker: Timer?
@@ -97,6 +98,8 @@ final class DictationCoordinator {
 
     func shutdown() {
         running = false
+        warmupTask?.cancel()
+        warmupTask = nil
         cancel(showMessage: false)
         shortcut?.unregister()
         cancelShortcut?.unregister()
@@ -110,13 +113,22 @@ final class DictationCoordinator {
             let changedShortcut = next.shortcut != preferences.shortcut
                 || next.cancelShortcut != preferences.cancelShortcut
                 || next.shortcutMode != preferences.shortcutMode
-            let changedRecognition = next.model != preferences.model || next.language != preferences.language
+            let changedModel = next.model != preferences.model
+            let startedPrewarming = next.prepareModelInBackground && !preferences.prepareModelInBackground
+            let enabledNow = next.enabled && !preferences.enabled
+            let changedRecognition = changedModel || next.language != preferences.language
                 || next.microphoneUID != preferences.microphoneUID
             preferences = next
             if phase.isBusy && (!next.enabled || changedShortcut || changedRecognition) {
                 cancel(showMessage: false)
             }
-            if changedRecognition && !phase.isBusy { unloadModel() }
+            if changedModel && !phase.isBusy { unloadModel() }
+            if !next.enabled || !next.prepareModelInBackground {
+                warmupTask?.cancel()
+                warmupTask = nil
+            } else if running && !phase.isBusy && (changedModel || startedPrewarming || enabledNow) {
+                prewarmModel()
+            }
             if !phase.isBusy || changedShortcut { registerShortcuts() }
             if indicator?.isVisible == true { present() }
             if preview?.isVisible == true { showPreview() }
@@ -172,13 +184,14 @@ final class DictationCoordinator {
         epoch &+= 1
         let request = epoch
         let settings = sessionSettings
-        let previousRelease = releaseTask
-        setStatus(.preparing, localised("Preparing local model…", "Подготовка локальной модели…"))
+        // Permission and the optional cue are the only prerequisites for
+        // listening. The model may warm independently during capture and
+        // will finish loading when the user stops, if still needed.
+        setStatus(.preparing, localised("Starting microphone…", "Запуск микрофона…"))
         guard epoch == request, phase == .preparing else { return }
         task = Task { [weak self] in
             guard let self else { return }
             do {
-                if let previousRelease { await previousRelease.value }
                 try check(request)
                 try DictationTranscriber.validate(language: DictationTranscriber.normalizedLanguage(settings.language),
                                                  for: settings.model)
@@ -187,8 +200,6 @@ final class DictationCoordinator {
                         "Allow Amanu in System Settings → Privacy & Security → Microphone.",
                         "Разрешите микрофон для Amanu в настройках конфиденциальности macOS."))
                 }
-                try check(request)
-                try await transcriber.prepare(model: settings.model)
                 try check(request)
                 if startedFromHoldShortcut && !shortcutHeld {
                     throw CancellationError()
@@ -481,7 +492,42 @@ final class DictationCoordinator {
         }
     }
 
+    /// Background model warm-up never opens the microphone and never sets
+    /// the foreground dictation phase. If the first utterance begins before
+    /// it completes, the capture still starts immediately.
+    private func prewarmModel() {
+        warmupTask?.cancel()
+        guard running, preferences.enabled, preferences.prepareModelInBackground else {
+            warmupTask = nil
+            return
+        }
+        let selected = preferences.model
+        let precedingRelease = releaseTask
+        warmupTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            if let precedingRelease { await precedingRelease.value }
+            do {
+                try Task.checkCancellation()
+                try await transcriber.prepare(model: selected)
+                try Task.checkCancellation()
+                if running, !phase.isBusy, preferences.enabled, preferences.model == selected {
+                    scheduleIdleRelease()
+                }
+            } catch is CancellationError {
+                // Disabled, model changed, or shutdown; no UI error.
+            } catch {
+                // A missing/corrupt model must not prevent microphone capture.
+                // The foreground transcription will surface this error if
+                // the user finishes an utterance with the same model.
+                FileHandle.standardError.write(
+                    Data("dictation prewarm: \(error)\n".utf8))
+            }
+        }
+    }
+
     private func unloadModel() {
+        warmupTask?.cancel()
+        warmupTask = nil
         idleTask?.cancel()
         let previous = releaseTask
         releaseTask = Task { [transcriber] in
