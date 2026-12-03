@@ -16,8 +16,7 @@ class MetalTeardownPatchTests(unittest.TestCase):
         self.source = (
             "// earlier source\n"
             + module.OLD
-            + "\n\nstatic enum ggml_metal_device_id ggml_metal_device_id_parse("
-            + "const char * name) {\n    return 0;\n}\n"
+            + "\n\nstatic const struct { int placeholder; };\n"
         )
 
     def test_patches_only_target_function(self):
