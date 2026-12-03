@@ -92,6 +92,10 @@ struct DictationIndicatorPosition: Codable, Equatable, Sendable {
 /// identifiers are protocol requirements, rather than user preferences.
 struct DictationSettings: Codable, Equatable, Sendable {
     var enabled = false
+    /// Prepare the chosen local model while Amanu is idle, before the first
+    /// shortcut press. Capture never waits for this work; decoding can finish
+    /// preparation after the user stops speaking if necessary.
+    var prepareModelInBackground = true
     var model: DictationModel = .whisperTurbo
     var language = "auto"
     var microphoneUID: String?
