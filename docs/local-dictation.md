@@ -25,9 +25,12 @@ recorder or meeting library. Keep the relevant app running to use its shortcuts.
    Use a language code such as `en` if you want an explicit language. Save your
    changes on Windows and Linux; macOS saves valid edits as you make them.
 3. Use the model preparation/download control before first use. Missing model
-   files need an internet connection. Preparation and loading can take time;
-   the microphone remains off during those stages. Allow microphone access
-   when the operating system requires it.
+   files need an internet connection. On macOS, **Prepare model in background**
+   also warms the selected model after launch or when enabled/changed; the
+   microphone can begin listening while that model is still loading. Transcription
+   then finishes preparing as needed after you stop speaking. On Windows and
+   Linux, follow each app's preparation controls. Allow microphone access when
+   the operating system requires it.
 4. Focus your destination, press the dictation shortcut, and **wait for
    Listening before speaking**. Press the shortcut again to finish. The
    indicator changes to processing while recognition runs on your computer.
@@ -80,7 +83,7 @@ This recovery copy stays in memory; it does not create a transcript-history file
 | Speech | Local model, language and microphone. Available models differ by platform. |
 | Shortcuts and output | Start/finish and cancel combinations, toggle or hold behavior, clipboard or guarded insertion. |
 | Capture limits | **300 seconds** maximum and **64 MB** retained audio by default. The first limit reached stops capture and transcribes what was captured; earlier speech is never overwritten. |
-| Model memory | Release an idle model after **120 seconds** by default. Set this to zero to unload after each transcription. |
+| Model memory | On macOS, toggle **Prepare model in background** (on by default when dictation is enabled). Model release defaults to **120 seconds** of idle time. Set that to zero to unload after each transcription. |
 | Indicator | Nine preset positions, display selection or a saved custom position; opacity, size, edge margin, timer and microphone meter. Defaults are top center, 95% opacity, normal size, timer/meter enabled and a 3-second result display. |
 | Sounds | Enable/disable cues, choose start and stop sounds, and set volume; cues start enabled at 30%. |
 
@@ -101,9 +104,11 @@ dictation releases the microphone and finishes transcribing the speech already
 captured. The result goes to the clipboard so an incoming call cannot redirect
 it into another field. A transcription already in progress also finishes to the
 clipboard. No stop sound is played during this handoff, and dictation does not
-resume automatically after the call. If the model is still preparing and no
-speech has been captured, preparation is cancelled. Explicitly choosing Cancel
-still discards the current utterance.
+resume automatically after the call. If the microphone has not yet started,
+there are no samples to retain and the pending start is cancelled. On macOS,
+model preparation may still be underway while a microphone utterance is being
+captured; the retained speech is decoded once the model is ready. Explicitly
+choosing Cancel still discards the current utterance.
 
 Meeting audio recording waits only for microphone release. On Windows, optional
 live meeting transcription may wait for the retained dictation to finish using
