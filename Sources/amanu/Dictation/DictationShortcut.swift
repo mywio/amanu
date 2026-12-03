@@ -34,16 +34,17 @@ final class DictationShortcut {
     private var state = DictationShortcutState()
     private static var nextID: UInt32 = 1
     private static var registrations: [UInt32: Registration] = [:]
+    // Carbon refuses a second InstallEventHandler with the same callback and
+    // event types on the application target (eventHandlerAlreadyInstalledErr,
+    // OSStatus -9866). Start/Stop and Cancel share one handler.
+    private static var eventHandler: EventHandlerRef?
 
     private final class Registration {
         weak var owner: DictationShortcut?
         let hotKey: EventHotKeyRef
-        let handler: EventHandlerRef
-
-        init(owner: DictationShortcut, hotKey: EventHotKeyRef, handler: EventHandlerRef) {
+        init(owner: DictationShortcut, hotKey: EventHotKeyRef) {
             self.owner = owner
             self.hotKey = hotKey
-            self.handler = handler
         }
     }
 
@@ -63,30 +64,22 @@ final class DictationShortcut {
         }
         unregister()
 
+        // Install a single process-wide listener even when both shortcuts
+        // are enabled, or when a preference edit re-registers either one.
+        try Self.installHandlerIfNeeded()
         let id = Self.nextIdentifier()
-        var eventTypes = [
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
-        ]
-        var handler: EventHandlerRef?
-        let handlerStatus = InstallEventHandler(
-            GetApplicationEventTarget(), dictationHotKeyHandler,
-            eventTypes.count, &eventTypes, nil, &handler)
-        guard handlerStatus == noErr, let handler else {
-            throw Failure.handler(handlerStatus)
-        }
-
         var hotKey: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: dictationHotKeySignature, id: id)
         let status = RegisterEventHotKey(
             shortcut.keyCode, shortcut.modifiers, hotKeyID,
             GetApplicationEventTarget(), 0, &hotKey)
         guard status == noErr, let hotKey else {
-            RemoveEventHandler(handler)
+            // Do not remove the handler while the other shortcut is active.
+            Self.removeHandlerIfUnused()
             throw Failure.registration(status)
         }
 
-        Self.registrations[id] = Registration(owner: self, hotKey: hotKey, handler: handler)
+        Self.registrations[id] = Registration(owner: self, hotKey: hotKey)
         registrationID = id
     }
 
@@ -121,6 +114,26 @@ final class DictationShortcut {
         }
     }
 
+    private static func installHandlerIfNeeded() throws {
+        guard eventHandler == nil else { return }
+        var eventTypes = [
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
+        ]
+        var handler: EventHandlerRef?
+        let status = InstallEventHandler(
+            GetApplicationEventTarget(), dictationHotKeyHandler,
+            eventTypes.count, &eventTypes, nil, &handler)
+        guard status == noErr, let handler else { throw Failure.handler(status) }
+        eventHandler = handler
+    }
+
+    private static func removeHandlerIfUnused() {
+        guard registrations.isEmpty, let handler = eventHandler else { return }
+        eventHandler = nil
+        RemoveEventHandler(handler)
+    }
+
     private static func nextIdentifier() -> UInt32 {
         while registrations[nextID] != nil || nextID == 0 { nextID &+= 1 }
         let id = nextID
@@ -131,7 +144,7 @@ final class DictationShortcut {
     private static func removeRegistration(_ id: UInt32) {
         guard let registration = registrations.removeValue(forKey: id) else { return }
         UnregisterEventHotKey(registration.hotKey)
-        RemoveEventHandler(registration.handler)
+        removeHandlerIfUnused()
     }
 }
 
