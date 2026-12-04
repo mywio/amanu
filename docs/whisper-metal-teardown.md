@@ -57,15 +57,25 @@ It returns a clearly identified skip when the hosted Mac does not offer Metal
 GPU acceleration. **A skip is not a pass:** repeat on an Apple Silicon Mac with
 Metal available. Do not fake this test by setting the old workaround.
 
-The GitHub Actions workflow packages an immutable review prerelease asset after
-both classes of tests. The final app must switch its binary target to that
-asset's exact SHA-256, run Swift/AppKit regression tests, and check quit with
-Whisper loaded before removing the old runtime workaround. Until that happens,
-the existing workaround continues to protect users.
+The GitHub Actions workflow builds and tests the patched framework from
+pinned source with read-only permissions. The corrected binary was published
+once as the immutable review prerelease
+[`whisper-b5130-metal-teardown-p1`](https://github.com/mywio/amanu/releases/tag/whisper-b5130-metal-teardown-p1).
+`Package.swift` now pins that exact binary and its SHA-256
+`ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8`.
+
+The Mac dictation workflow downloads and verifies the exact published
+archive, then exercises clean and deliberately leaked Metal buffer shutdown
+with residency sets enabled. Neither the GUI nor Whisper runtime forces
+`GGML_METAL_NO_RESIDENCY` anymore. This ensures the test actually
+covers the patched cleanup code rather than the previous workaround.
+
+Native Mac/Windows/Linux CI, plus end-user Apple Silicon quit verification,
+are the remaining acceptance gates before this feature branch merges.
 
 ## Validation on an Apple Silicon Mac
 
-After the patched framework has been linked into the app:
+With the patched framework linked into the app:
 
 1. Dictate with Whisper Turbo and confirm transcription reaches the clipboard.
 2. Quit using the menu and using macOS Quit.
