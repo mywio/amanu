@@ -200,7 +200,7 @@ public sealed partial class SessionStore(string rootDirectory, int processId)
         },
     };
 
-    private static void WriteJsonAtomically(string path, object value)
+    internal static void WriteJsonAtomically(string path, object value)
     {
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
