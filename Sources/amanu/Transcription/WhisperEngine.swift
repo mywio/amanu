@@ -2,23 +2,6 @@ import AVFoundation
 import Foundation
 import whisper
 
-/// Compatibility guard for the pinned whisper.cpp b5130 Metal binary.
-///
-/// Its ggml_metal_rsets_free() still asserts at process exit when the global
-/// Metal device owns residency sets. The native GGML_METAL_NO_RESIDENCY
-/// switch skips creating those sets without disabling the Metal GPU backend.
-/// Configure before ANY whisper backend/device initialization; re-evaluate
-/// when upgrading to a framework that fixes the teardown assertion.
-///
-/// setenv can fail (rarely); callers must fall back to CPU if that happens,
-/// rather than risk a GPU setup whose destructor aborts on Quit.
-enum WhisperMetalCompatibility {
-    @discardableResult
-    static func configureBeforeInitialization() -> Bool {
-        setenv("GGML_METAL_NO_RESIDENCY", "1", 1) == 0
-    }
-}
-
 struct WhisperRuntimeSegment: Equatable, Sendable {
     let start: TimeInterval
     let end: TimeInterval
@@ -292,11 +275,11 @@ private final class WhisperCPPRuntime: WhisperRuntime, @unchecked Sendable {
             try contextLock.withLock {
                 if context != nil { return }
                 var params = whisper_context_default_params()
-                // Must precede whisper_init: the Metal device reads the
-                // environment only once, when the backend is first created.
-                // Keep GPU acceleration when residency sets can be disabled.
-                // Otherwise use CPU rather than crash in ggml's exit destructor.
-                params.use_gpu = WhisperMetalCompatibility.configureBeforeInitialization()
+                // The pinned MyWio XCFramework contains the reviewed ggml
+                // Metal teardown fix. Exercise the normal Metal residency
+                // path; a forced GGML_METAL_NO_RESIDENCY override would mask
+                // a regression in the corrected native dependency.
+                params.use_gpu = true
                 context = model.path.withCString { whisper_init_from_file_with_params($0, params) }
                 guard context != nil else { throw RuntimeError.modelLoadFailed(model) }
             }
