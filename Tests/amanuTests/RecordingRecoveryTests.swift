@@ -83,6 +83,26 @@ struct RecordingRecoveryTests {
         )
     }
 
+    @Test("An interrupted mute interval ends with the last recorded audio")
+    func recoversMutedInterval() throws {
+        let origin = Date(timeIntervalSince1970: 1_800_000_000)
+        let (root, session) = try makeInterruptedSession(pid: 999_999, started: origin.addingTimeInterval(-2))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = session.appendingPathComponent(".recording.json")
+        var manifest = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        manifest["meeting_mic_intervals"] = [["start_ms": 1000, "state": "muted"]]
+        manifest["meeting_mic_origin"] = origin.timeIntervalSince1970
+        try JSONSerialization.data(withJSONObject: manifest).write(to: file)
+        for track in ["mic.caf", "system.caf"] {
+            try FileManager.default.setAttributes([.modificationDate: origin.addingTimeInterval(5)],
+                                                 ofItemAtPath: session.appendingPathComponent(track).path)
+        }
+        _ = RecordingSession.recoverInterrupted(root: root)
+        #expect(try SessionMeta.read(from: session).meetingMicIntervals == [
+            MeetingMicInterval(start_ms: 1000, end_ms: 5000, state: .muted)
+        ])
+    }
+
     @Test("The sessions command recovers an interrupted recording before listing it")
     func sessionsCommandRecoversBeforeScanning() throws {
         let (root, session) = try makeInterruptedSession(pid: 999_999, title: "Sync")

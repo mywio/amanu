@@ -211,6 +211,7 @@ struct ManualStopAutoRecordTests {
 
 @MainActor
 final class FakeAutoSession: AutoRecordedSession {
+    var meetingMicState: MeetingMicState?
     let startedAt: Date
     let trigger: RecordingSession.Trigger
     var lastMicSoundAt: Date?
@@ -390,6 +391,21 @@ struct AutoRecordLoopTests {
         h.run(for: h.settings.stopDelay + 10)
         #expect(h.stops == ["call-ended"])
         #expect(h.controller.phase == .watching)
+    }
+
+    @Test("A confirmed meeting mute survives a released input device")
+    func mutedMeetingKeepsRecording() {
+        let h = AutoRecordHarness()
+        h.micActive = true
+        h.run(for: 20)
+        h.micActive = false
+        h.session?.meetingMicState = .muted
+        h.run(for: h.settings.stopDelay + 10)
+        #expect(h.session != nil)
+        #expect(h.stops.isEmpty)
+        h.session?.meetingMicState = .unverified
+        h.run(for: h.settings.stopDelay + 15)
+        #expect(h.stops == ["call-ended"])
     }
 
     @Test("A finished calendar event ends the recording once the far end is quiet")

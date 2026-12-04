@@ -62,7 +62,9 @@ enum MicActivityMonitor {
         "com.tencent.xinWeChat",
         "com.apple.FaceTime",
         "com.hnc.Discord",
+    ] + browserBundles
 
+    static let browserBundles: [String] = [
         // Browsers. Web meeting apps and installed PWAs inherit one of these
         // families, so Meet, Whereby, Teams, Zoom and similar calls in a tab
         // need no service-specific entry.

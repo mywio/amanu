@@ -28,6 +28,7 @@ final class StatusWindow {
     private let rows = NSStackView()
     private let icon = NSImageView()
     private let stateLabel = NSTextField(labelWithString: localised("ready", "готов"))
+    private let meetingMicLabel = NSTextField(labelWithString: "")
     private let transcriptionLabel = NSTextField(labelWithString: "")
     /// What is wrong with the config file, when something is — see
     /// `Config.Problem`. Hidden, and so no row at all, the rest of the time.
@@ -96,6 +97,8 @@ final class StatusWindow {
         // transcription line, on a Mac with nothing to transcribe, is never
         // told at all. An empty label is still a row: it left a blank line
         // under the state and 22 points of window paying for it.
+        meetingMicLabel.isHidden = true
+        meetingMicLabel.font = .systemFont(ofSize: 11)
         transcriptionLabel.isHidden = true
         decisionLabel.isHidden = true
         configProblemLabel.font = .systemFont(ofSize: 11)
@@ -203,7 +206,7 @@ final class StatusWindow {
 
         importStatus.onCancel = { [weak self] in self?.onCancelImport?() }
         rows.setViews([
-            header, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
+            header, meetingMicLabel, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
             importStatus, importButton, openFolder, manage, liveSection,
         ], in: .top)
         rows.orientation = .vertical
@@ -336,6 +339,18 @@ final class StatusWindow {
             pauseButton.title = localised("Resume", "Продолжить")
             pauseButton.isEnabled = true
         }
+    }
+
+    func updateMeetingMic(_ state: MeetingMicState?, recording: Bool) {
+        let text = MeetingMicState.recordingStatus(state, recording: recording) ?? ""
+        guard meetingMicLabel.stringValue != text else { return }
+        meetingMicLabel.toolTip = state == .unverified ? localised(
+            "Allow Amanu in System Settings → Privacy & Security → Accessibility and show the meeting controls.",
+            "Разрешите amanu универсальный доступ в настройках конфиденциальности и откройте элементы управления встречей."
+        ) : nil
+        meetingMicLabel.stringValue = text
+        meetingMicLabel.isHidden = !recording
+        growToFitContent()
     }
 
     func updateTranscription(_ text: String?) {

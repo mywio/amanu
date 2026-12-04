@@ -8,6 +8,7 @@ import Testing
 /// leaves behind, what `stop` writes and in which order, and what the watchdog
 /// calls a stall.
 final class FakeMicRecorder: MicTrackRecorder {
+    var meetingMicGate: MeetingMicGate?
     var startError: Error?
     var writesFile = true
     private(set) var started = false

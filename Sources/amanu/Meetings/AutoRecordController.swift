@@ -24,6 +24,7 @@ import Foundation
 protocol AutoRecordedSession: AnyObject {
     var startedAt: Date { get }
     var trigger: RecordingSession.Trigger { get }
+    var meetingMicState: MeetingMicState? { get }
     var lastMicSoundAt: Date? { get }
     var lastSystemSoundAt: Date? { get }
     var levelsMeasurable: Bool { get }
@@ -276,7 +277,10 @@ final class AutoRecordController {
             return
         }
 
-        let mic = checkMic(settings)
+        var mic = checkMic(settings)
+        // A verified in-call mute control is still evidence of an ongoing
+        // call when the client releases its hardware input on mute.
+        if currentSession?()?.meetingMicState == .muted { mic.active = true }
 
         if mic.active {
             if micActiveSince == nil { micActiveSince = now }
