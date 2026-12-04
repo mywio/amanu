@@ -386,29 +386,15 @@ public sealed class SpeakerNamingService(LanguageModels models, Func<AppSettings
 /// <summary>speakers.json: the name for each label, and where each name came from.</summary>
 public static class SpeakerFile
 {
-    public sealed record Contents(IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, string> Sources);
-
-    public static async Task<Contents> ReadAsync(string directory, CancellationToken cancellationToken)
+    public static async Task<SpeakerAssignments> ReadAsync(string directory, CancellationToken cancellationToken)
     {
         var path = Path.Combine(directory, "speakers.json");
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
-        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (!File.Exists(path)) return new(names, sources);
+        if (!File.Exists(path)) return SpeakerAssignments.Empty;
         try
         {
-            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false));
-            var root = json.RootElement;
-            var whole = root.TryGetProperty("source", out var source) ? source.GetString() : null;
-            if (root.TryGetProperty("names", out var list))
-                foreach (var pair in list.EnumerateObject())
-                    if (pair.Value.GetString() is { Length: > 0 } name) names[pair.Name] = name;
-            if (root.TryGetProperty("sources", out var each))
-                foreach (var pair in each.EnumerateObject()) sources[pair.Name] = pair.Value.GetString() ?? "";
-            foreach (var label in names.Keys.Where(label => !sources.ContainsKey(label)).ToArray())
-                sources[label] = whole ?? "model";
+            return SpeakerAssignments.Parse(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false));
         }
-        catch (JsonException) { }
-        return new(names, sources);
+        catch (JsonException) { return SpeakerAssignments.Empty; }
     }
 
     public static Task WriteAsync(string directory, IReadOnlyDictionary<string, string> names,

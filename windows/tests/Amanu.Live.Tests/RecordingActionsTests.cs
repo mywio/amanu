@@ -1,10 +1,12 @@
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Windows;
 using System.Windows.Controls;
 using Amanu.App;
 using Amanu.Core.Configuration;
 using Amanu.Core.Localization;
 using Amanu.Core.Processing;
+using Amanu.Core.Sessions;
 using Xunit;
 
 namespace Amanu.Live.Tests;
@@ -42,6 +44,35 @@ public sealed class RecordingActionsTests
         });
     });
 
+    [Fact]
+    public void Participants_controls_add_and_remove_people_before_transcription() => OnSta(() =>
+    {
+        WithWindow((window, root) =>
+        {
+            var meeting = Item(root, true) with { Transcript = ProcessingStep.Pending };
+            Select(window, meeting, null);
+            var pane = Field<MeetingParticipantsPane>(window, "participants");
+            var input = Field<TextBox>(pane, "input");
+            var add = Field<Button>(pane, "add");
+            var remove = Field<Button>(pane, "remove");
+            var list = Field<ListBox>(pane, "list");
+            foreach (var name in new[] { "Alex", "Busi" })
+            {
+                input.Text = name;
+                add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            Assert.Equal(new[] { "Alex", "Busi" }, MeetingParticipants.Read(root));
+            list.SelectedIndex = 0;
+            Assert.True(remove.IsEnabled);
+            remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var other = Directory.CreateDirectory(Path.Combine(root, "other")).FullName;
+            Select(window, meeting with { Directory = other }, null);
+            Assert.Empty(list.Items);
+            Select(window, meeting, null);
+            Assert.Equal("Busi", Assert.Single(list.Items.Cast<string>()));
+        });
+    });
+
     private static SessionListItem Item(string directory, bool audio) => new(directory, "Test", DateTimeOffset.UtcNow,
         1, "manual", "parakeet", ProcessingStep.Done, ProcessingStep.Done, ProcessingStep.Done, 0, audio);
 
@@ -55,8 +86,8 @@ public sealed class RecordingActionsTests
             .Invoke(window, null)!).GetAwaiter().GetResult();
     }
 
-    private static T Field<T>(RecordingsWindow window, string name) =>
-        (T)typeof(RecordingsWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+    private static T Field<T>(object owner, string name) =>
+        (T)owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
 
     private static void WithWindow(Action<RecordingsWindow, string> test)
     {
