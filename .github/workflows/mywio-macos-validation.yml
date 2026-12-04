@@ -33,3 +33,12 @@ jobs:
           AMANU_REQUIRE_LOCALVQE: "1"
       - name: Build signed app and smoke-test dyld linking
         run: make app
+      - name: Verify repaired Whisper on macOS with Metal residency enabled
+        timeout-minutes: 10
+        run: |
+          ASSET="$RUNNER_TEMP/whisper-b5130-metal-teardown-p1-xcframework.zip"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/mywio/amanu/releases/download/whisper-b5130-metal-teardown-p1/whisper-b5130-metal-teardown-p1-xcframework.zip \
+            -o "$ASSET"
+          echo "ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8  $ASSET" | shasum -a 256 -c -
+          bash scripts/test-whisper-metal-teardown.sh "$ASSET"
