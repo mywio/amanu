@@ -52,6 +52,27 @@ class MetalTeardownPatchTests(unittest.TestCase):
         once = module.patch_source(self.source)
         self.assertEqual(module.patch_source(once), once)
 
+    def test_app_pins_corrected_binary_and_uses_normal_metal_path(self):
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        manifest = (repo / "Package.swift").read_text()
+        source = (repo / "Sources/amanu/Transcription/WhisperEngine.swift").read_text()
+        app = (repo / "Sources/amanu/Amanu.swift").read_text()
+        self.assertIn(
+            "https://github.com/mywio/amanu/releases/download/"
+            "whisper-b5130-metal-teardown-p1/"
+            "whisper-b5130-metal-teardown-p1-xcframework.zip",
+            manifest,
+        )
+        self.assertIn(
+            "ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8",
+            manifest,
+        )
+        # Otherwise an app could still silently avoid the affected Metal
+        # code path while pretending the rebuilt native dependency is safe.
+        self.assertIn("params.use_gpu = true", source)
+        self.assertNotIn("WhisperMetalCompatibility.configureBeforeInitialization", source + app)
+        self.assertNotIn('setenv("GGML_METAL_NO_RESIDENCY"', source + app)
+
     def test_conflicting_or_missing_implementation_fails_closed(self):
         with self.assertRaises(ValueError):
             module.patch_source(self.source.replace("GGML_ASSERT(", "GGML_VERIFY("))
