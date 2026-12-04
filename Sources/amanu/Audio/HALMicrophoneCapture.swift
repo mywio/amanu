@@ -66,7 +66,7 @@ final class HALMicrophoneCapture: @unchecked Sendable {
         ) else {
             throw Failure.unsupportedFormat
         }
-        guard let converter = AVAudioConverter(from: native, to: mono) else {
+        guard let converter = Self.monoConverter(from: native, to: mono) else {
             throw Failure.cannotConvert(native, mono)
         }
         self.deviceID = deviceID
@@ -192,6 +192,14 @@ final class HALMicrophoneCapture: @unchecked Sendable {
             channels: 1,
             interleaved: false
         )
+    }
+
+    static func monoConverter(from native: AVAudioFormat, to mono: AVAudioFormat) -> AVAudioConverter? {
+        guard let converter = AVAudioConverter(from: native, to: mono) else { return nil }
+        // The default remaps the first input channel and drops the rest.
+        // Every microphone channel must contribute to the normalized stream.
+        converter.downmix = true
+        return converter
     }
 
     /// Device IOProcs see virtual stream formats (not physical wire formats).

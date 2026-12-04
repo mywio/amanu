@@ -227,12 +227,21 @@ final class AppController {
     private var pendingRoot: URL?
     private let menuBar = MenuBarController(visible: Config.menuBarIcon())
     private let window = StatusWindow()
+    private let dictation = DictationCoordinator()
     /// Built on first use. It is thirty-odd controls, and amanu spends nearly
     /// all of its life recording rather than being configured.
     private var settingsBuilt = false
     private lazy var settings: SettingsWindow = {
         let window = SettingsWindow()
-        window.isRecording = { [weak self] in self?.isRecording == true }
+        window.isRecording = { [weak self] in
+            self?.isRecording == true || self?.dictation.isCapturing == true
+        }
+        window.onDictationPrepare = { [weak self] in self?.dictation.prepareModel() }
+        window.onDictationPreview = { [weak self] in self?.dictation.showPreview() }
+        window.onDictationStart = { [weak self] in self?.dictation.toggle() }
+        window.onDictationShortcutRecording = { [weak self] in self?.dictation.suspendShortcuts($0) }
+        window.onDictationClose = { [weak self] in self?.dictation.hidePreview() }
+        window.showDictationStatus(dictation.message, busy: dictation.isBusy)
         settingsBuilt = true
         return window
     }()
@@ -241,7 +250,9 @@ final class AppController {
     private lazy var aboutWindow = AboutWindow()
     private lazy var setupWindow: SetupWindow = {
         let setup = SetupWindow()
-        setup.isRecording = { [weak self] in self?.isRecording == true }
+        setup.isRecording = { [weak self] in
+            self?.isRecording == true || self?.dictation.isCapturing == true
+        }
         setup.onFinished = { [weak self] in
             self?.startAutomaticFeatures(requestCalendarAccess: false)
             self?.offerSetup()
@@ -253,7 +264,9 @@ final class AppController {
     /// built in `init` all the same, where the menu asks whether updates are
     /// available at all.
     private lazy var updates = AppUpdates(
-        gate: UpdateGate(isRecording: { [weak self] in self?.isRecording == true })
+        gate: UpdateGate(isRecording: { [weak self] in
+            self?.isRecording == true || self?.dictation.isBusy == true
+        })
     )
     private let transcription = TranscriptionCoordinator()
     /// The sweep of the recordings folder, after the queue and one at a time
@@ -353,6 +366,24 @@ final class AppController {
         menuBar.onCheckForUpdates = { [weak self] in self?.updates.checkForUpdates() }
         menuBar.onShowAbout = { [weak self] in self?.showAbout() }
         menuBar.onQuit = { NSApp.terminate(nil) }
+        menuBar.onDictationToggle = { [weak self] in self?.dictation.toggle() }
+        menuBar.onDictationCancel = { [weak self] in self?.dictation.cancel() }
+        menuBar.onDictationCopy = { [weak self] in self?.dictation.copyLastText() }
+        menuBar.onDictationSettings = { [weak self] in self?.showDictationSettings() }
+        dictation.isMeetingRecording = { [weak self] in self?.isRecording == true }
+        dictation.onOpenSettings = { [weak self] in self?.showDictationSettings() }
+        dictation.onCaptureChange = { [weak self] active in
+            guard let self, settingsBuilt else { return }
+            if active { self.settings.suspendAudioPreviewForRecording() }
+            else if !isRecording { self.settings.recordingDidFinish() }
+        }
+        dictation.onStateChange = { [weak self] phase, message in
+            guard let self else { return }
+            menuBar.updateDictation(phase: phase, message: message,
+                enabled: DictationSettingsStore.load().enabled, canCopy: dictation.lastText != nil)
+            if settingsBuilt { self.settings.showDictationStatus(message, busy: phase.isBusy) }
+        }
+        dictation.activate()
         menuBar.update(state: .idle, elapsed: nil)
         menuBar.updatesAvailable(updates.isAvailable)
 
@@ -432,6 +463,7 @@ final class AppController {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.autoRecord.noteSystemSleep()
+                self?.dictation.cancel(showMessage: false)
                 self?.stopSession(reason: "system-sleep")
             }
         }
@@ -610,6 +642,7 @@ final class AppController {
     /// to happen when the quit came from ⌘Q or the Dock rather than from us.
     /// Idempotent: stopSession does nothing without a session.
     func finishForTermination() {
+        dictation.shutdown()
         // `applicationShouldTerminate` normally waits for this cancellation.
         // Keep the request here too for shutdown paths that skip that hook.
         mediaImportTask?.cancel()
@@ -745,6 +778,7 @@ final class AppController {
     @discardableResult
     private func startSession(trigger: RecordingSession.Trigger, context: MeetingContext) -> Bool {
         guard session == nil else { return true }
+        dictation.meetingWillStart()
         // A preview is advisory. Never let its HAL IOProcs compete with the
         // microphone and system taps that must capture the actual meeting.
         // Do not initialize Settings for background/automatic recordings.
@@ -978,6 +1012,11 @@ final class AppController {
     func showSettings() {
         NSApp.activate(ignoringOtherApps: true)
         settings.show()
+    }
+
+    func showDictationSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        settings.showDictation()
     }
 
     /// About, from either menu. Activating for the same reason Settings

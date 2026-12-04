@@ -1,0 +1,41 @@
+// Native process-exit smoke for the *actual patched* Whisper Mach-O.
+//
+// The leak case deliberately leaves a Metal buffer's MTLResidencySet
+// registered at process exit. Old b5130 calls GGML_ASSERT in its global
+// device destructor, crashes with SIGABRT, and fails the test. Patched ggml
+// winds down the residency set and exits normally. There is no speech model
+// download, microphone access, or external service.
+#include "ggml-backend.h"
+#include "ggml-metal.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+int main(int argc, char **argv) {
+    ggml_backend_t backend = ggml_backend_metal_init();
+    if (!backend) {
+        fprintf(stderr, "SKIP: no Metal device on this CI runner\n");
+        return 77;
+    }
+    ggml_backend_buffer_t buffer = ggml_backend_alloc_buffer(backend, 1024 * 1024);
+    if (!buffer) {
+        fprintf(stderr, "FAIL: could not allocate Metal buffer for teardown test\n");
+        ggml_backend_free(backend);
+        return 2;
+    }
+
+    if (argc > 1 && strcmp(argv[1], "--clean") == 0) {
+        ggml_backend_buffer_free(buffer);
+        ggml_backend_free(backend);
+        puts("clean Metal buffer shutdown");
+    } else if (argc > 1 && strcmp(argv[1], "--leak") == 0) {
+        // Emulates interrupted model unload. Do not explicitly free the
+        // buffer; the C++ static device destructor must NOT abort on exit.
+        puts("unreleased Metal buffer shutdown");
+    } else {
+        fputs("usage: test_whisper_metal_teardown --clean|--leak\n", stderr);
+        return 2;
+    }
+    fflush(stdout);
+    return 0;
+}
