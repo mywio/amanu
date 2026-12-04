@@ -100,6 +100,7 @@ final class RecordingSession {
     private var tapFamilies: [String]
     private var farEndWarningShown = false
     private var muteTask: Task<Void, Never>?
+    private var micTarget: MeetingMicTarget?
     private(set) var meetingMicState: MeetingMicState?
     private var muteTransitions: [(state: MeetingMicState, time: Date)] = []
 
@@ -170,8 +171,8 @@ final class RecordingSession {
                 : .everything
         // The marker must precede capture. A kill after either recorder starts
         // must leave enough information for crash recovery to adopt the audio.
-        let target = MeetingMicTarget(families: tapFamilies, link: context.link)
-        if target != nil {
+        micTarget = MeetingMicTarget(families: tapFamilies, link: context.link)
+        if micTarget != nil {
             mic.meetingMicGate = MeetingMicGate()
             noteMeetingMic(.unverified, at: startedAt)
         }
@@ -192,7 +193,7 @@ final class RecordingSession {
             abandonFolder()
             throw StartFailure.microphone(error)
         }
-        if let target { followMeetingMic(target) }
+        if let micTarget { followMeetingMic(micTarget) }
         Analytics.track(.recordingStarted, [.trigger: .text(trigger.rawValue)])
         let watchdog = Timer(timeInterval: Self.watchdogInterval, repeats: true) { [weak self] _ in
             // Same idiom as AppController's elapsed-time ticker: the timer
@@ -210,14 +211,21 @@ final class RecordingSession {
     private func followMeetingMic(_ target: MeetingMicTarget) {
         let reader = MeetingMicReader()
         muteTask = Task { [weak self] in
+            var previous: (uptime: TimeInterval, date: Date)?
             while !Task.isCancelled {
                 let reading = await reader.read(apps: target.runningApps(), link: target.linkClient)
                 guard !Task.isCancelled, let self else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 let state: MeetingMicState = now - reading.sampledAt <= MeetingMicGate.freshness
                     ? reading.state : .unverified
+                let date = Date()
+                var missedReading = false
+                if self.meetingMicState == .unmuted, let previous, now - previous.uptime > MeetingMicGate.freshness {
+                    missedReading = self.noteMeetingMic(.unverified, at: previous.date)
+                }
                 self.mic.meetingMicGate?.observe(state, sampledAt: reading.sampledAt, now: now)
-                if self.noteMeetingMic(state, at: Date()) { self.writeManifest() }
+                if self.noteMeetingMic(state, at: date) || missedReading { self.writeManifest() }
+                previous = (now, date)
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
@@ -274,15 +282,9 @@ final class RecordingSession {
         watchdog = nil
         muteTask?.cancel()
         muteTask = nil
-        // Keep both tracks paused through teardown.
-        if let since = pausedSince {
-            pausedFor += Date().timeIntervalSince(since)
-            pausedSince = nil
-            isPaused = false
-        }
-
         mic.stop()
         system.stop()
+        if pausedSince != nil { resume() }
 
         let ended = Date()
         let iso = ISO8601DateFormatter()
@@ -824,15 +826,23 @@ final class RecordingSession {
     /// Keep the tap pointed at the call as its processes come and go, and
     /// notice if that leaves us recording silence.
     private func followCallApp(now: Date) {
+        let settings = Config.autoRecord()
+        let holders = MicActivityMonitor.check(callApps: settings.callApps, ignoring: settings.ignoreApps)
+        if !holders.families.isEmpty,
+           let target = MeetingMicTarget(families: holders.families, link: context.link),
+           target != micTarget {
+            muteTask?.cancel()
+            if let gate = self.mic.meetingMicGate { gate.close() } else { self.mic.meetingMicGate = MeetingMicGate() }
+            micTarget = target
+            noteMeetingMic(.unverified, at: now)
+            writeManifest()
+            followMeetingMic(target)
+        }
         if case .apps = system.scope {
-            let settings = Config.autoRecord()
-            let mic = MicActivityMonitor.check(
-                callApps: settings.callApps, ignoring: settings.ignoreApps
-            )
             // A second call app joining the session counts too: clicking a Zoom
             // link during a browser call is an ordinary thing to do, and the
             // far-end track shouldn't go quiet because of it.
-            let families = Array(Set(tapFamilies).union(mic.families)).sorted()
+            let families = Array(Set(tapFamilies).union(holders.families)).sorted()
             if families != tapFamilies { tapFamilies = families }
             system.refresh(scope: .apps(tapFamilies))
         }

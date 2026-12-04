@@ -1,3 +1,4 @@
+import ApplicationServices
 import AVFoundation
 import Foundation
 import Testing
@@ -22,6 +23,48 @@ struct MeetingMicTests {
         #expect(MeetingMicTarget(families: ["us.zoom.xos"], link: nil) == nil)
         #expect(MeetingMicTarget(families: [], link: "https://meet.google.com/abc-defg-hij") != nil)
         #expect(MeetingMicTarget(families: ["com.microsoft.teams2.helper"], link: nil)?.bundles.contains("com.microsoft.teams2") == true)
+    }
+
+    // Give the reader real AX element identities with deterministic attributes
+    // so window scoping can run on CI without a call account or an AX grant.
+    @Test func browserReaderRequiresMicAndLeaveInTheSameMeeting() async {
+        let pid: pid_t = 700_000
+        func attributes(otherHost: String, firstHasLeave: Bool) -> MeetingMicReader.Attribute {
+            { element, key in
+                var id: pid_t = 0
+                AXUIElementGetPid(element, &id)
+                func elements(_ ids: [pid_t]) -> CFArray {
+                    ids.map { AXUIElementCreateApplication(pid + $0) } as CFArray
+                }
+                switch (Int(id - pid), key) {
+                case (0, kAXWindowsAttribute): return elements([1])
+                case (1, kAXRoleAttribute): return "AXWindow" as CFString
+                case (1, kAXChildrenAttribute): return elements([2, 5])
+                case (2, kAXRoleAttribute), (5, kAXRoleAttribute): return "AXWebArea" as CFString
+                case (2, kAXURLAttribute): return "https://meet.google.com/aaa-bbbb-ccc" as CFString
+                case (5, kAXURLAttribute): return "https://\(otherHost)/xxx-yyyy-zzz" as CFString
+                case (2, kAXChildrenAttribute): return elements(firstHasLeave ? [3, 4] : [3])
+                case (5, kAXChildrenAttribute): return elements([6, 7])
+                case (3, kAXRoleAttribute), (4, kAXRoleAttribute),
+                     (6, kAXRoleAttribute), (7, kAXRoleAttribute): return "AXButton" as CFString
+                case (3, kAXTitleAttribute): return "Turn on microphone" as CFString
+                case (6, kAXTitleAttribute): return "Turn off microphone" as CFString
+                case (4, kAXTitleAttribute), (7, kAXTitleAttribute): return "Leave call" as CFString
+                default: return nil
+                }
+            }
+        }
+        let apps: Set<MeetingMicTarget.App> = [.init(pid: pid, native: nil)]
+        for (host, hasLeave, expected) in [
+            ("example.org", true, MeetingMicState.muted),
+            ("example.org", false, .unverified),
+            ("meet.google.com", true, .unverified)
+        ] {
+            let reader = MeetingMicReader(attribute: attributes(otherHost: host, firstHasLeave: hasLeave),
+                                          trusted: { true })
+            let reading = await reader.read(apps: apps, link: .meet)
+            #expect(reading.state == expected)
+        }
     }
 
     @Test func lateMuteRedactsPendingPCMAndRetainsFrameCounts() throws {

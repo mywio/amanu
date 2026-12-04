@@ -428,7 +428,7 @@ actor TranscriptionCoordinator {
         if let muteIntervals, !muteIntervals.isEmpty, engine.input != .mixed {
             merged.removeAll { segment in
                 (segment.speaker == "me" || segment.speaker.hasPrefix("me ")) &&
-                    muteIntervals.contains { $0.start_ms <= segment.start_ms && ($0.end_ms ?? 0) >= segment.end_ms }
+                    muteIntervals.contains { $0.start_ms <= segment.start_ms && $0.end_ms >= segment.end_ms }
             }
         }
         guard muteIntervals?.isEmpty == false || merged.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {

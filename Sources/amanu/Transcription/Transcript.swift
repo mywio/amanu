@@ -82,7 +82,7 @@ struct Transcript: Codable {
         var marker = markers.next()
         func emitMarkers(through time: Int) {
             while let current = marker, current.start_ms <= time {
-                let range = Self.markerClock(current.start_ms) + (current.end_ms.map { "–" + Self.markerClock($0) } ?? "")
+                let range = Self.markerClock(current.start_ms) + "–" + Self.markerClock(current.end_ms)
                 lines += ["*[\(range)] \(current.marker)*", ""]
                 marker = markers.next()
             }

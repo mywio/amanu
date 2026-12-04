@@ -16,7 +16,7 @@ enum MeetingMicState: String, Codable, Sendable {
 
 struct MeetingMicInterval: Codable, Equatable, Sendable {
     let start_ms: Int
-    var end_ms: Int?
+    let end_ms: Int
     let state: MeetingMicState
 
     var marker: String {
@@ -63,7 +63,8 @@ enum MeetingClient: String, Sendable {
         let explicitMic = [" mic", " microphone", " your mic", " your microphone",
                            " my mic", " my microphone", " myself", " yourself"].contains(target)
         let micID = ["microphone-button", "toggle-mute", "huddle_mic_button"].contains(identifier.lowercased())
-        let shortcut = value.contains("⌘") || value.contains("command") || value.contains("ctrl")
+        let shortcut = ["⌘", "command", "cmd", "ctrl"].contains { value.contains($0) }
+            && (value.hasSuffix("m)") || value.hasSuffix("d)") || value.hasSuffix("a)"))
         guard explicitMic || (target.isEmpty && (micID || shortcut)) else { return nil }
         return verb == "mute" ? .unmuted : .muted
     }

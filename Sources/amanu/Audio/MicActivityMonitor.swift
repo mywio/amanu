@@ -62,7 +62,6 @@ enum MicActivityMonitor {
         "com.tencent.xinWeChat",
         "com.apple.FaceTime",
         "com.hnc.Discord",
-
     ] + browserBundles
 
     static let browserBundles: [String] = [

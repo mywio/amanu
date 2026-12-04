@@ -5,7 +5,7 @@ import Foundation
 /// Targets the application(s) attributed to this recording, including helper
 /// bundle IDs reported by Core Audio. A calendar URL can identify an already
 /// muted call whose client released its input device.
-struct MeetingMicTarget: Sendable {
+struct MeetingMicTarget: Equatable, Sendable {
     struct App: Hashable, Sendable {
         let pid: pid_t
         let native: MeetingClient?
@@ -56,6 +56,17 @@ actor MeetingMicReader {
         let client: MeetingClient
     }
 
+    typealias Attribute = @Sendable (AXUIElement, String) -> CFTypeRef?
+    private let attribute: Attribute
+    private let trusted: @Sendable () -> Bool
+
+    init(attribute: @escaping Attribute = MeetingMicReader.systemAttribute,
+         trusted: @escaping @Sendable () -> Bool = { AXIsProcessTrusted() }) {
+        self.attribute = attribute
+        self.trusted = trusted
+    }
+
+    private var accessibilityRequested: Set<pid_t> = []
     private var cached: Controls?
     private var cachedApps: Set<MeetingMicTarget.App> = []
     private var windowRoots: [AXUIElement] = []
@@ -64,11 +75,16 @@ actor MeetingMicReader {
 
     func read(apps: Set<MeetingMicTarget.App>, link: MeetingClient?) -> Reading {
         let unknown = Reading(state: .unverified, sampledAt: now)
-        guard AXIsProcessTrusted(), !apps.isEmpty else { cached = nil; return unknown }
+        guard trusted(), !apps.isEmpty else { cached = nil; return unknown }
         var roots: [(AXUIElement, MeetingClient?)] = []
         for app in apps.sorted(by: { $0.pid < $1.pid }) {
             let element = AXUIElementCreateApplication(app.pid)
             AXUIElementSetMessagingTimeout(element, 0.08)
+            if app.native != nil, accessibilityRequested.insert(app.pid).inserted {
+                // Electron clients may expose only the window shell until an
+                // assistive client requests their accessibility tree.
+                AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+            }
             guard let windows = attribute(element, kAXWindowsAttribute) as? [AXUIElement] else {
                 cached = nil
                 return unknown
@@ -121,9 +137,10 @@ actor MeetingMicReader {
         while index < queue.count {
             guard budget > 0, now < deadline else { return false }
             budget -= 1
-            var (node, scope) = queue[index]
+            let (node, inheritedScope) = queue[index]
+            var scope = inheritedScope
             index += 1
-            let role = attribute(node, kAXRoleAttribute) as? String
+            guard let role = attribute(node, kAXRoleAttribute) as? String else { return false }
             if native == nil, role == "AXWebArea" {
                 guard let url = documentURL(node), let client = MeetingClient.web(url),
                       link == nil || client == link else { continue }
@@ -139,7 +156,7 @@ actor MeetingMicReader {
             }
             // Skip chat content, participant lists and editable text.
             if ["AXStaticText", "AXTextArea", "AXTextField", "AXList", "AXTable", "AXOutline",
-                "AXImage", "AXLink", "AXMenu", "AXMenuBar"].contains(role ?? "") { continue }
+                "AXImage", "AXLink", "AXMenu", "AXMenuBar"].contains(role) { continue }
             if let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
                 guard queue.count - index + children.count <= budget else { return false }
                 queue += children.map { ($0, scope) }
@@ -169,7 +186,7 @@ actor MeetingMicReader {
         [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute].compactMap { attribute(node, $0) as? String }
     }
 
-    private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    nonisolated static func systemAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value
