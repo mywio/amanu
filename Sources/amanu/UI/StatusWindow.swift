@@ -341,15 +341,15 @@ final class StatusWindow {
         }
     }
 
-    func updateMeetingMic(_ state: MeetingMicState?) {
-        let text = state?.status ?? ""
+    func updateMeetingMic(_ state: MeetingMicState?, recording: Bool) {
+        let text = MeetingMicState.recordingStatus(state, recording: recording) ?? ""
         guard meetingMicLabel.stringValue != text else { return }
         meetingMicLabel.toolTip = state == .unverified ? localised(
             "Allow Amanu in System Settings → Privacy & Security → Accessibility and show the meeting controls.",
             "Разрешите amanu универсальный доступ в настройках конфиденциальности и откройте элементы управления встречей."
         ) : nil
         meetingMicLabel.stringValue = text
-        meetingMicLabel.isHidden = state == nil
+        meetingMicLabel.isHidden = !recording
         growToFitContent()
     }
 

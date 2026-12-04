@@ -5,6 +5,11 @@ import Foundation
 enum MeetingMicState: String, Codable, Sendable {
     case unverified, muted, unmuted
 
+    static func recordingStatus(_ state: Self?, recording: Bool) -> String? {
+        guard recording else { return nil }
+        return state?.status ?? localised("Mic recorded independently", "Микрофон записывается отдельно")
+    }
+
     var status: String {
         switch self {
         case .muted: localised("Meeting mic muted", "Микрофон встречи выключен")

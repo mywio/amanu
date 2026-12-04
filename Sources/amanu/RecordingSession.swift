@@ -239,9 +239,13 @@ final class RecordingSession {
         return true
     }
 
+    private var meetingMicOrigin: Date {
+        [mic.firstBufferAt, system.firstBufferAt].compactMap { $0 }.min() ?? startedAt
+    }
+
     /// Align annotations to the same first-buffer origin as transcript segments.
     private func muteIntervals(ended: Date?) -> [[String: Any]] {
-        let origin = [mic.firstBufferAt, system.firstBufferAt].compactMap { $0 }.min() ?? startedAt
+        let origin = meetingMicOrigin
         func ms(_ time: Date) -> Int { max(0, Int((time.timeIntervalSince(origin) * 1000).rounded())) }
         return muteTransitions.indices.compactMap { i in
             let transition = muteTransitions[i]
@@ -558,7 +562,9 @@ final class RecordingSession {
             if let title = manifest["title"] as? String { meta["title"] = title }
             if var intervals = manifest["meeting_mic_intervals"] as? [[String: Any]] {
                 if let last = intervals.indices.last, intervals[last]["end_ms"] == nil {
-                    let duration = Int(ended.timeIntervalSince(started ?? ended) * 1000)
+                    let origin = (manifest["meeting_mic_origin"] as? Double)
+                        .map { Date(timeIntervalSince1970: $0) } ?? started ?? ended
+                    let duration = Int((ended.timeIntervalSince(origin) * 1000).rounded())
                     intervals[last]["end_ms"] = max(intervals[last]["start_ms"] as? Int ?? 0, duration)
                 }
                 meta["meeting_mic_intervals"] = intervals
@@ -659,7 +665,10 @@ final class RecordingSession {
             manifest["pid"] = ProcessInfo.processInfo.processIdentifier
         }
         if let title { manifest["title"] = title }
-        if meetingMicState != nil { manifest["meeting_mic_intervals"] = muteIntervals(ended: nil) }
+        if meetingMicState != nil {
+            manifest["meeting_mic_intervals"] = muteIntervals(ended: nil)
+            manifest["meeting_mic_origin"] = meetingMicOrigin.timeIntervalSince1970
+        }
         manifest.merge(context.metaFields) { current, _ in current }
         if mic.firstBufferAt != nil || system.firstBufferAt != nil {
             manifest["start_offset_ms"] = Self.startOffsets(

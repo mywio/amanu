@@ -350,9 +350,9 @@ final class MenuBarController {
     /// Show transcription progress/failure as a second status line in the
     /// menu; nil hides it. Independent of recording state — a new recording
     /// can run while the last one transcribes.
-    func updateMeetingMic(_ state: MeetingMicState?) {
-        meetingMicLabel.title = state?.status ?? ""
-        meetingMicLabel.isHidden = state == nil
+    func updateMeetingMic(_ state: MeetingMicState?, recording: Bool) {
+        meetingMicLabel.title = MeetingMicState.recordingStatus(state, recording: recording) ?? ""
+        meetingMicLabel.isHidden = !recording
     }
 
     func updateTranscription(_ text: String?) {
