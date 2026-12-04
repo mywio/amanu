@@ -1,17 +1,17 @@
 name: Patched Whisper Metal teardown
 
-# Only first-party pushes can publish a review dependency. No PR code runs
-# with write permissions and the review release tag is immutable.
+# Read-only validation only. The reviewed, immutable asset has already
+# been published at whisper-b5130-metal-teardown-p1. Never republish it
+# during PR checks or after this feature branch merges.
 on:
-  push:
-    branches:
-      - feat/local-dictation
+  pull_request:
     paths:
       - 'scripts/patch-whisper-metal.py'
       - 'scripts/build-patched-whisper-xcframework.sh'
       - 'scripts/test-whisper-metal-teardown.sh'
       - 'scripts/tests/test_whisper_metal_patch.py'
       - 'scripts/tests/whisper_metal_teardown.c'
+      - 'Package.swift'
       - '.github/workflows/patched-whisper-metal.yml'
   workflow_dispatch:
 
@@ -66,36 +66,3 @@ jobs:
           path: ${{ runner.temp }}/whisper-metal/
           if-no-files-found: error
 
-  publish-reviewed-asset:
-    needs: build-and-test
-    if: github.event_name == 'push' && github.repository == 'mywio/amanu' && github.ref == 'refs/heads/feat/local-dictation'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: whisper-b5130-metal-teardown-p1
-          path: dist
-      - name: Verify artifact hash before publication
-        run: |
-          (cd dist && sha256sum --check SHA256SUMS)
-          test -s dist/swift-package-checksum.txt
-          test "$(cat dist/swift-package-checksum.txt)" = "$(sha256sum dist/whisper-b5130-metal-teardown-p1-xcframework.zip | cut -d ' ' -f1)"
-      - name: Publish immutable prerelease asset (never replace an existing tag)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG=whisper-b5130-metal-teardown-p1
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Review release already exists. Never overwrite a pinned binary."
-            exit 1
-          fi
-          gh release create "$TAG" \
-            dist/whisper-b5130-metal-teardown-p1-xcframework.zip \
-            dist/SHA256SUMS dist/swift-package-checksum.txt \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Whisper b5130 with corrected Metal teardown (review)" \
-            --notes "Pinned upstream source 927cfce with the reviewed defensive ggml Metal residency-set teardown backport. See feat/local-dictation and scripts/patch-whisper-metal.py. SHA-256 is in SHA256SUMS." \
-            --prerelease --target "$GITHUB_SHA"
