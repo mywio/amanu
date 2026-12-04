@@ -145,6 +145,18 @@ from an idealized recording pipeline.
   tap on macOS, or WASAPI process loopback on Windows, captures the call
   directly. That is why Amanu is not tied to a Zoom or
   Google Meet integration.
+- **Meeting mute on macOS.** For recordings attributed to Teams, Slack or a
+  browser, Amanu checks the meeting's local microphone control. Grant Amanu
+  access in **System Settings → Privacy & Security → Accessibility**. Teams
+  and Slack desktop and the Teams, Google Meet and Slack web controls are
+  recognised by their English labels. If a control disappears, a tab is
+  hidden, or access is denied, Amanu withholds local audio until it verifies
+  that the mic is on. The far-end track continues. The status window and
+  menu show the current reading. The saved transcript marks muted and
+  unverified intervals separately. Detection samples the controls about
+  every 200 ms. A complete mute and unmute between two readings can be missed.
+  Manual recordings with no recognised call app or meeting link capture the
+  microphone independently.
 - **The two sides stay separate.** Amanu records the microphone and system
   audio independently, aligns them on one clock, and archives them as the left
   and right channels of one file. AssemblyAI receives the same separation as

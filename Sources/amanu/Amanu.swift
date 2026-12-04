@@ -1070,6 +1070,8 @@ final class AppController {
     private func present(_ state: MenuBarController.State, elapsed: String?) {
         menuBar.update(state: state, elapsed: elapsed)
         window.update(state: state, elapsed: elapsed)
+        window.updateMeetingMic(state == .idle ? nil : session?.meetingMicState)
+        menuBar.updateMeetingMic(state == .idle ? nil : session?.meetingMicState)
         DockPresentation.update(state: state, elapsed: elapsed)
     }
 

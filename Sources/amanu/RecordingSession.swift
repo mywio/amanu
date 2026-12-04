@@ -99,6 +99,9 @@ final class RecordingSession {
     /// mid-session — clicking a Zoom link from a browser call, say.
     private var tapFamilies: [String]
     private var farEndWarningShown = false
+    private var muteTask: Task<Void, Never>?
+    private(set) var meetingMicState: MeetingMicState?
+    private var muteTransitions: [(state: MeetingMicState, time: Date)] = []
 
     /// Total time spent paused, so meta.json can say how much of the session
     /// is deliberate silence.
@@ -167,6 +170,11 @@ final class RecordingSession {
                 : .everything
         // The marker must precede capture. A kill after either recorder starts
         // must leave enough information for crash recovery to adopt the audio.
+        let target = MeetingMicTarget(families: tapFamilies, link: context.link)
+        if target != nil {
+            mic.meetingMicGate = MeetingMicGate()
+            noteMeetingMic(.unverified, at: startedAt)
+        }
         writeManifest()
         do {
             try system.start(writingTo: dir.appendingPathComponent("system.caf"), scope: scope)
@@ -184,6 +192,7 @@ final class RecordingSession {
             abandonFolder()
             throw StartFailure.microphone(error)
         }
+        if let target { followMeetingMic(target) }
         Analytics.track(.recordingStarted, [.trigger: .text(trigger.rawValue)])
         let watchdog = Timer(timeInterval: Self.watchdogInterval, repeats: true) { [weak self] _ in
             // Same idiom as AppController's elapsed-time ticker: the timer
@@ -196,6 +205,48 @@ final class RecordingSession {
         // tick is what follows the microphone and notices a stalled track.
         RunLoop.main.add(watchdog, forMode: .common)
         self.watchdog = watchdog
+    }
+
+    private func followMeetingMic(_ target: MeetingMicTarget) {
+        let reader = MeetingMicReader()
+        muteTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let reading = await reader.read(apps: target.runningApps(), link: target.linkClient)
+                guard !Task.isCancelled, let self else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                let state: MeetingMicState = now - reading.sampledAt <= MeetingMicGate.freshness
+                    ? reading.state : .unverified
+                self.mic.meetingMicGate?.observe(state, sampledAt: reading.sampledAt, now: now)
+                if self.noteMeetingMic(state, at: Date()) { self.writeManifest() }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    @discardableResult
+    func noteMeetingMic(_ state: MeetingMicState, at time: Date) -> Bool {
+        guard meetingMicState != state else { return false }
+        meetingMicState = state
+        muteTransitions.append((state, time))
+        return true
+    }
+
+    /// Align annotations to the same first-buffer origin as transcript segments.
+    private func muteIntervals(ended: Date?) -> [[String: Any]] {
+        let origin = [mic.firstBufferAt, system.firstBufferAt].compactMap { $0 }.min() ?? startedAt
+        func ms(_ time: Date) -> Int { max(0, Int((time.timeIntervalSince(origin) * 1000).rounded())) }
+        return muteTransitions.indices.compactMap { i in
+            let transition = muteTransitions[i]
+            guard transition.state != .unmuted else { return nil }
+            let start = ms(transition.time)
+            var row: [String: Any] = ["start_ms": start, "state": transition.state.rawValue]
+            if let end = i + 1 < muteTransitions.count ? muteTransitions[i + 1].time : ended {
+                let endMS = max(start, ms(end))
+                guard endMS > start else { return nil }
+                row["end_ms"] = endMS
+            }
+            return row
+        }
     }
 
     /// Remove the folder of a session that never started. Only ever called
@@ -221,7 +272,15 @@ final class RecordingSession {
     func stop(reason: String = "manual") -> Bool {
         watchdog?.invalidate()
         watchdog = nil
-        if pausedSince != nil { resume() }
+        muteTask?.cancel()
+        muteTask = nil
+        // Keep both tracks paused through teardown.
+        if let since = pausedSince {
+            pausedFor += Date().timeIntervalSince(since)
+            pausedSince = nil
+            isPaused = false
+        }
+
         mic.stop()
         system.stop()
 
@@ -248,6 +307,7 @@ final class RecordingSession {
         meta.merge(context.metaFields) { current, _ in current }
         if pausedFor > 0 { meta["paused_seconds"] = Int(pausedFor) }
         if !trackEverStalled.isEmpty { meta["stalled_tracks"] = trackEverStalled.sorted() }
+        if meetingMicState != nil { meta["meeting_mic_intervals"] = muteIntervals(ended: ended) }
         meta["mic_capture"] = mic.capture.meta
         // Every route change the mic track survived: headphones connecting,
         // AirPods leaving an ear, a call app taking the device. Each one is a
@@ -319,6 +379,7 @@ final class RecordingSession {
         mic.setLiveAudioPaused(true)
         system.setLiveAudioPaused(true)
         mic.isMuted = true
+        mic.meetingMicGate?.close()
         system.isMuted = true
     }
 
@@ -493,6 +554,13 @@ final class RecordingSession {
                 "recovered": true,
             ]
             if let title = manifest["title"] as? String { meta["title"] = title }
+            if var intervals = manifest["meeting_mic_intervals"] as? [[String: Any]] {
+                if let last = intervals.indices.last, intervals[last]["end_ms"] == nil {
+                    let duration = Int(ended.timeIntervalSince(started ?? ended) * 1000)
+                    intervals[last]["end_ms"] = max(intervals[last]["start_ms"] as? Int ?? 0, duration)
+                }
+                meta["meeting_mic_intervals"] = intervals
+            }
             if let app = manifest["app"] as? String { meta["app"] = app }
             if let calendar = manifest["calendar"] as? [String: Any] {
                 meta["calendar"] = calendar
@@ -589,6 +657,7 @@ final class RecordingSession {
             manifest["pid"] = ProcessInfo.processInfo.processIdentifier
         }
         if let title { manifest["title"] = title }
+        if meetingMicState != nil { manifest["meeting_mic_intervals"] = muteIntervals(ended: nil) }
         manifest.merge(context.metaFields) { current, _ in current }
         if mic.firstBufferAt != nil || system.firstBufferAt != nil {
             manifest["start_offset_ms"] = Self.startOffsets(

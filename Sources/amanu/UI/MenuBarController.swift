@@ -25,6 +25,7 @@ final class MenuBarController {
     private var state: State = .idle
     private var elapsed: String?
     private let stateLabel: NSMenuItem
+    private let meetingMicLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let transcriptionLabel: NSMenuItem
     /// Says the config file cannot be used, and opens the settings window —
     /// the one surface that names the file and offers to reveal it.
@@ -74,6 +75,9 @@ final class MenuBarController {
             title: localised("ready", "готов"), action: nil, keyEquivalent: "")
         stateLabel.isEnabled = false
         menu.addItem(stateLabel)
+        meetingMicLabel.isEnabled = false
+        meetingMicLabel.isHidden = true
+        menu.addItem(meetingMicLabel)
 
         transcriptionLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         transcriptionLabel.isEnabled = false
@@ -346,6 +350,11 @@ final class MenuBarController {
     /// Show transcription progress/failure as a second status line in the
     /// menu; nil hides it. Independent of recording state — a new recording
     /// can run while the last one transcribes.
+    func updateMeetingMic(_ state: MeetingMicState?) {
+        meetingMicLabel.title = state?.status ?? ""
+        meetingMicLabel.isHidden = state == nil
+    }
+
     func updateTranscription(_ text: String?) {
         transcriptionLabel.title = text ?? ""
         transcriptionLabel.isHidden = text == nil
