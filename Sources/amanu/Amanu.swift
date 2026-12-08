@@ -389,6 +389,11 @@ final class AppController {
 
         window.onToggle = { [weak self] in self?.toggle() }
         window.onTogglePause = { [weak self] in self?.togglePause() }
+        window.onSetTrackMuted = { [weak self] track, muted in
+            guard let self, let session = self.session else { return }
+            session.setMuted(muted, for: track)
+            self.tick()
+        }
         window.onToggleAutoRecord = { [weak self] in self?.toggleAutoRecord() }
         window.onToggleLive = { [weak self] enabled in self?.toggleLive(enabled) }
         window.onOpenFolder = { [weak self] in self?.openFolder() }
@@ -1069,9 +1074,11 @@ final class AppController {
     /// never disagree about whether something is being recorded.
     private func present(_ state: MenuBarController.State, elapsed: String?) {
         menuBar.update(state: state, elapsed: elapsed)
-        window.update(state: state, elapsed: elapsed)
-        window.updateMeetingMic(session?.meetingMicState, recording: state == .recording)
-        menuBar.updateMeetingMic(session?.meetingMicState, recording: state == .recording)
+        let mutedTracks = session?.mutedTracks ?? []
+        window.update(state: state, elapsed: elapsed, mutedTracks: mutedTracks)
+        let micMuted = mutedTracks.contains(.mic)
+        window.updateMeetingMic(session?.meetingMicState, recording: state == .recording, micTrackMuted: micMuted)
+        menuBar.updateMeetingMic(session?.meetingMicState, recording: state == .recording, micTrackMuted: micMuted)
         DockPresentation.update(state: state, elapsed: elapsed)
     }
 
