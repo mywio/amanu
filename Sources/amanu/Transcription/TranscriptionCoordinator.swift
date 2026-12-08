@@ -359,6 +359,7 @@ actor TranscriptionCoordinator {
         }
 
         var meta = try SessionMeta.read(from: dir)
+        let muteIntervals = meta.meetingMicIntervals
         let engine: TranscriptionEngine
         if let given { engine = given } else { engine = try await engines.engine(for: dir) }
         current = engine
@@ -422,7 +423,15 @@ actor TranscriptionCoordinator {
             merged.sort { $0.start_ms < $1.start_ms }
         }
 
-        guard merged.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+        // Some recognizers emit text over digital silence. Only the known
+        // near-end channel can be discarded; mixed speakers have no such identity.
+        if let muteIntervals, !muteIntervals.isEmpty, engine.input != .mixed {
+            merged.removeAll { segment in
+                (segment.speaker == "me" || segment.speaker.hasPrefix("me ")) &&
+                    muteIntervals.contains { $0.start_ms <= segment.start_ms && $0.end_ms >= segment.end_ms }
+            }
+        }
+        guard muteIntervals?.isEmpty == false || merged.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             throw EmptyTranscript()
         }
 
@@ -432,7 +441,8 @@ actor TranscriptionCoordinator {
             engine: engine.name,
             model: engine.model,
             created_at: created.string(from: Date()),
-            segments: merged
+            segments: merged,
+            meeting_mic_intervals: muteIntervals
         )
         try TranscriptVersions.commit(transcript, to: dir)
         SessionState.update(dir, with: [
