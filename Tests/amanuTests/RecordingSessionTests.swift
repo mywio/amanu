@@ -32,7 +32,8 @@ final class FakeMicRecorder: MicTrackRecorder {
     func follow(callApps families: [String]) {}
     func checkRoute() {}
     func installLiveAudioSink(_ sink: LiveAudioBufferRelay.Sink?) {}
-    func setLiveAudioPaused(_ paused: Bool) {}
+    private(set) var liveAudioPaused = false
+    func setLiveAudioPaused(_ paused: Bool) { liveAudioPaused = paused }
 }
 
 final class FakeSystemRecorder: SystemTrackRecorder {
@@ -54,7 +55,8 @@ final class FakeSystemRecorder: SystemTrackRecorder {
     func stop() { stopped = true }
     func refresh(scope newScope: SystemAudioRecorder.Scope) {}
     func installLiveAudioSink(_ sink: LiveAudioBufferRelay.Sink?) {}
-    func setLiveAudioPaused(_ paused: Bool) {}
+    private(set) var liveAudioPaused = false
+    func setLiveAudioPaused(_ paused: Bool) { liveAudioPaused = paused }
 }
 
 struct RefusedToStart: Error {}
@@ -118,6 +120,42 @@ struct RecordingSessionTests {
         }
         #expect(!mic.started)
         #expect(!exists(session.dir))
+    }
+
+    @Test("Track mutes are independent and survive pause, resume and meeting mic observations")
+    func trackMuteDuringRecording() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mic = FakeMicRecorder(), system = FakeSystemRecorder()
+        let context = MeetingContext(app: "Teams", appFamilies: ["com.microsoft.teams"])
+        let session = try RecordingSession(root: root, context: context, mic: mic, system: system)
+        try session.start()
+        let gate = try #require(mic.meetingMicGate)
+        defer { session.stop() }
+
+        func expectMute(microphone: Bool, output: Bool) {
+            #expect(mic.isMuted == microphone)
+            #expect(mic.liveAudioPaused == microphone)
+            #expect(system.isMuted == output)
+            #expect(system.liveAudioPaused == output)
+        }
+        session.setMuted(true, for: .mic)
+        session.noteMeetingMic(.unmuted, at: Date())
+        expectMute(microphone: true, output: false)
+        session.setMuted(true, for: .system)
+        expectMute(microphone: true, output: true)
+        #expect(!session.isPaused)
+        session.pause()
+        session.noteMeetingMic(.muted, at: Date())
+        session.setMuted(false, for: .mic)
+        #expect(session.mutedTracks == [.system])
+        expectMute(microphone: true, output: true)
+        session.resume()
+        expectMute(microphone: false, output: true)
+        #expect(mic.meetingMicGate === gate)
+        #expect(session.meetingMicState == .muted)
+        session.setMuted(false, for: .system)
+        expectMute(microphone: false, output: false)
     }
 
     // MARK: - stop
