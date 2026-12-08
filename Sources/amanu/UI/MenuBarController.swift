@@ -25,6 +25,7 @@ final class MenuBarController {
     private var state: State = .idle
     private var elapsed: String?
     private let stateLabel: NSMenuItem
+    private let meetingMicLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let transcriptionLabel: NSMenuItem
     /// Says the config file cannot be used, and opens the settings window —
     /// the one surface that names the file and offers to reveal it.
@@ -35,6 +36,13 @@ final class MenuBarController {
     private let autoRecordStatus: NSMenuItem
     private let updatesItem: NSMenuItem
     private let setupItem: NSMenuItem
+    private let dictationItem = NSMenuItem(title: localised("Start dictation", "Начать диктовку"),
+                                          action: nil, keyEquivalent: "")
+    private let dictationCancelItem = NSMenuItem(title: localised("Cancel dictation", "Отменить диктовку"),
+                                                action: nil, keyEquivalent: "")
+    private let dictationCopyItem = NSMenuItem(title: localised("Copy last dictation", "Скопировать последнюю диктовку"),
+                                              action: nil, keyEquivalent: "")
+    private let dictationStatus = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
     var onToggle: (() -> Void)?
     var onTogglePause: (() -> Void)?
@@ -48,6 +56,10 @@ final class MenuBarController {
     var onCheckForUpdates: (() -> Void)?
     var onShowAbout: (() -> Void)?
     var onQuit: (() -> Void)?
+    var onDictationToggle: (() -> Void)?
+    var onDictationCancel: (() -> Void)?
+    var onDictationCopy: (() -> Void)?
+    var onDictationSettings: (() -> Void)?
 
     init(visible: Bool = true) {
         menu = NSMenu()
@@ -63,6 +75,9 @@ final class MenuBarController {
             title: localised("ready", "готов"), action: nil, keyEquivalent: "")
         stateLabel.isEnabled = false
         menu.addItem(stateLabel)
+        meetingMicLabel.isEnabled = false
+        meetingMicLabel.isHidden = true
+        menu.addItem(meetingMicLabel)
 
         transcriptionLabel = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         transcriptionLabel.isEnabled = false
@@ -91,6 +106,22 @@ final class MenuBarController {
         pauseItem.isEnabled = false
         menu.addItem(pauseItem)
 
+        menu.addItem(.separator())
+
+        dictationItem.action = #selector(dictationClicked)
+        menu.addItem(dictationItem)
+        dictationCancelItem.action = #selector(dictationCancelClicked)
+        dictationCancelItem.isHidden = true
+        menu.addItem(dictationCancelItem)
+        dictationCopyItem.action = #selector(dictationCopyClicked)
+        dictationCopyItem.isEnabled = false
+        menu.addItem(dictationCopyItem)
+        dictationStatus.isEnabled = false
+        dictationStatus.isHidden = true
+        menu.addItem(dictationStatus)
+        let dictationSettings = NSMenuItem(title: localised("Dictation settings…", "Настройки диктовки…"),
+                                           action: #selector(dictationSettingsClicked), keyEquivalent: "")
+        menu.addItem(dictationSettings)
         menu.addItem(.separator())
 
         autoRecordItem = NSMenuItem(
@@ -191,7 +222,7 @@ final class MenuBarController {
         for item in [
             toggleItem, pauseItem, autoRecordItem, showWindow, openFolder,
             recordings, importItem, settings, setupItem, updatesItem, about, quit,
-            configProblemItem,
+            configProblemItem, dictationItem, dictationCancelItem, dictationCopyItem, dictationSettings,
         ] {
             item.target = self
         }
@@ -319,9 +350,25 @@ final class MenuBarController {
     /// Show transcription progress/failure as a second status line in the
     /// menu; nil hides it. Independent of recording state — a new recording
     /// can run while the last one transcribes.
+    func updateMeetingMic(_ state: MeetingMicState?, recording: Bool) {
+        meetingMicLabel.title = MeetingMicState.recordingStatus(state, recording: recording) ?? ""
+        meetingMicLabel.isHidden = !recording
+    }
+
     func updateTranscription(_ text: String?) {
         transcriptionLabel.title = text ?? ""
         transcriptionLabel.isHidden = text == nil
+    }
+
+    func updateDictation(phase: DictationPhase, message: String, enabled: Bool, canCopy: Bool) {
+        dictationItem.title = phase == .listening
+            ? localised("Stop dictation", "Завершить диктовку")
+            : localised("Start dictation", "Начать диктовку")
+        dictationItem.isEnabled = enabled && (phase == .listening || !phase.isBusy)
+        dictationCancelItem.isHidden = !phase.isBusy
+        dictationCopyItem.isEnabled = canCopy && !phase.isBusy
+        dictationStatus.title = message
+        dictationStatus.isHidden = message.isEmpty
     }
 
     /// Reflect the auto-record switch and the reason behind its current
@@ -355,4 +402,8 @@ final class MenuBarController {
     @objc private func checkForUpdatesClicked() { onCheckForUpdates?() }
     @objc private func showAboutClicked() { onShowAbout?() }
     @objc private func quitClicked() { onQuit?() }
+    @objc private func dictationClicked() { onDictationToggle?() }
+    @objc private func dictationCancelClicked() { onDictationCancel?() }
+    @objc private func dictationCopyClicked() { onDictationCopy?() }
+    @objc private func dictationSettingsClicked() { onDictationSettings?() }
 }

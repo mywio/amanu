@@ -6,13 +6,16 @@ import Testing
 @testable import amanu
 
 struct LiveTranscriptTests {
-    @Test("Live transcription is opt-in")
+    @Test("Live transcription requires opt-in and supported hardware")
     func configDefaultsOff() {
         #expect(!Config.liveTranscriptionEnabled(in: nil))
         #expect(!Config.liveTranscriptionEnabled(in: [:]))
+        #expect(!Config.liveTranscriptionEnabled(in: [
+            "live_transcription": ["enabled": false]
+        ]))
         #expect(Config.liveTranscriptionEnabled(in: [
             "live_transcription": ["enabled": true]
-        ]))
+        ]) == Platform.supportsLocalModels)
     }
 
     @Test("A two-letter Russian setting selects Nemotron's Russian prompt")

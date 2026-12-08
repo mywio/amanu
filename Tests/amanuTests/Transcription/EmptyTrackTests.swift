@@ -85,6 +85,19 @@ struct EmptyTrackTests {
         #expect(engine.counts.heard.isEmpty)
     }
 
+    @Test("A recognizer returning text over muted microphone audio cannot erase the far end")
+    func mutedMicrophoneInterval() async throws {
+        let recordings = try TestRecordings()
+        defer { recordings.remove() }
+        let dir = try recordings.session("muted", state: [
+            "meeting_mic_intervals": [["state": "muted", "start_ms": 0, "end_ms": 1000]]
+        ])
+        try await TranscriptionCoordinator(engine: FakeEngine("whisper"), onStop: { nil }).transcribeNow(dir)
+        let transcript = try #require(PostProcessor.readTranscript(dir))
+        #expect(transcript.segments.map(\.speaker) == ["them"])
+        #expect(transcript.meeting_mic_intervals == [.init(start_ms: 0, end_ms: 1000, state: .muted)])
+    }
+
     @Test("Unreadable audio is permanent in every local engine")
     func unreadableIsPermanentEverywhere() {
         let url = URL(fileURLWithPath: "/tmp/broken.caf")

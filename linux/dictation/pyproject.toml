@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=70", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amanu-dictation"
+version = "0.1.0"
+description = "Local, fileless dictation for Linux desktops"
+requires-python = ">=3.10"
+dependencies = [
+  "PySide6>=6.7,<7",
+  "numpy>=1.24,<3",
+  "scipy>=1.10,<2",
+  "sounddevice>=0.5,<0.6",
+  "faster-whisper>=1.1,<2",
+  "python-xlib>=0.33,<0.34",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+build = ["build>=1.2,<2"]
+
+[project.scripts]
+amanu-dictation = "amanu_dictation.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

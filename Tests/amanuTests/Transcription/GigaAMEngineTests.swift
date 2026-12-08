@@ -4,6 +4,20 @@ import Testing
 @testable import amanu
 
 struct GigaAMEngineTests {
+    @Test("Dictation PCM retains GigaAM's input window without a temporary audio file")
+    func filelessDictation() async throws {
+        let store = try fixtureStore()
+        let runtime = RecordingGigaAMRuntime()
+        let engine = GigaAMEngine(modelStore: store, runtime: runtime)
+        try await engine.prepare()
+        let before = try FileManager.default.contentsOfDirectory(atPath: store.directory.path).sorted()
+        let text = try await engine.transcribe(samples: [Float](repeating: 0.2, count: 720_000))
+        #expect(text == "фрагмент фрагмент фрагмент")
+        #expect(await runtime.sampleCounts == [320_000, 320_000, 80_000])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.directory.path).sorted() == before)
+        await engine.release()
+    }
+
     @Test("Long recordings are kept inside GigaAM's 25-second input window")
     func longAudioIsChunkedAndOffset() async throws {
         let audio = try makeAudio(seconds: 45)

@@ -9,6 +9,7 @@ import Foundation
 /// the paths where a mistake loses a meeting without a sound, and none of them
 /// could be exercised while the session built its recorders itself.
 protocol MicTrackRecorder: AnyObject {
+    var meetingMicGate: MeetingMicGate? { get set }
     func start(writingTo url: URL, callApps: [String]) throws
     func stop()
     func follow(callApps families: [String])

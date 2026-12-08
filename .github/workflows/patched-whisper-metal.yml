@@ -1,0 +1,68 @@
+name: Patched Whisper Metal teardown
+
+# Read-only validation only. The reviewed, immutable asset has already
+# been published at whisper-b5130-metal-teardown-p1. Never republish it
+# during PR checks or after this feature branch merges.
+on:
+  pull_request:
+    paths:
+      - 'scripts/patch-whisper-metal.py'
+      - 'scripts/build-patched-whisper-xcframework.sh'
+      - 'scripts/test-whisper-metal-teardown.sh'
+      - 'scripts/tests/test_whisper_metal_patch.py'
+      - 'scripts/tests/whisper_metal_teardown.c'
+      - 'Package.swift'
+      - '.github/workflows/patched-whisper-metal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whisper-metal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-patch-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source teardown regression tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_whisper_metal_patch.py'
+      - name: Apply backport to exact upstream commit and reject leftover assertion
+        run: |
+          SRC="$RUNNER_TEMP/ggml-metal-device.m"
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://raw.githubusercontent.com/ggml-org/whisper.cpp/927cfce34f31707e17f2bff35c349632fb9e2c3a/ggml/src/ggml-metal/ggml-metal-device.m' \
+            -o "$SRC"
+          python3 scripts/patch-whisper-metal.py "$SRC"
+          python3 scripts/patch-whisper-metal.py "$SRC"
+          ! grep -Fq 'GGML_ASSERT([rsets->data count] == 0)' "$SRC"
+          grep -Fq '[rset endResidency]' "$SRC"
+          grep -Fq '[rset removeAllAllocations]' "$SRC"
+
+  build-and-test:
+    needs: source-patch-tests
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          brew install cmake
+      - name: Build reviewed binary from pinned upstream source and patch
+        run: bash scripts/build-patched-whisper-xcframework.sh "$RUNNER_TEMP/whisper-metal"
+      - name: Execute clean and intentionally leaked Metal teardown tests
+        run: bash scripts/test-whisper-metal-teardown.sh "$RUNNER_TEMP/whisper-metal/whisper-b5130-metal-teardown-p1-xcframework.zip"
+      - name: Archive checksum-pinned XCFramework
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-b5130-metal-teardown-p1
+          path: ${{ runner.temp }}/whisper-metal/
+          if-no-files-found: error
+

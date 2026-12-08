@@ -1,0 +1,56 @@
+name: Local dictation · Windows
+
+on:
+  pull_request:
+    paths: ['windows/**', '.github/workflows/dictation-windows.yml', 'VERSION']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test settings, bounded audio, model coordination, and application logic
+        shell: pwsh
+        run: |
+          dotnet test windows/tests/Amanu.Core.Tests/Amanu.Core.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test windows/tests/Amanu.Live.Tests/Amanu.Live.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish Windows application for review
+        shell: pwsh
+        run: >-
+          dotnet publish windows/src/Amanu.App/Amanu.App.csproj
+          --configuration Release --runtime win-x64 --self-contained true
+          --output "${{ runner.temp }}/amanu-dictation"
+      - name: Build pinned local meeting runtime
+        shell: pwsh
+        run: '& windows/scripts/Build-LocalRuntime.ps1 -PublishDirectory "${{ runner.temp }}/amanu-dictation"'
+      - name: Build pinned in-memory dictation runtime
+        shell: pwsh
+        run: '& windows/scripts/Build-LiveRuntime.ps1 -PublishDirectory "${{ runner.temp }}/amanu-dictation"'
+      - name: Verify native batch API and ABI
+        shell: pwsh
+        env:
+          AMANU_DICTATION_RUNTIME: ${{ runner.temp }}/amanu-dictation/live-runtime
+        run: >-
+          dotnet test windows/tests/Amanu.Live.Tests/Amanu.Live.Tests.csproj
+          --configuration Release --no-build --filter FullyQualifiedName~DictationNativeAbiTests
+      - name: Upload review build
+        uses: actions/upload-artifact@v5
+        with:
+          name: Amanu-dictation-Windows-x64-review
+          path: ${{ runner.temp }}/amanu-dictation/**
+          if-no-files-found: error
+          retention-days: 14
