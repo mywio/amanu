@@ -144,8 +144,17 @@ struct TranscriptVersionsTests {
         #expect(text("summary") == "First summary.")
         tabs.selectTabViewItem(withIdentifier: "speakers")
         #expect(tabs.selectedTabViewItem?.view?.allDescendants.compactMap { $0 as? NSTextField }.contains { $0.isEditable && $0.stringValue == "Alice" } == true)
+        tabs.selectTabViewItem(withIdentifier: "participants")
+        let attendance = try #require(tabs.selectedTabViewItem?.view).allDescendants
+        let input = try #require(attendance.first { $0.identifier?.rawValue == "participant-name" } as? NSTextField)
+        input.stringValue = "Busi"
+        input.sendAction(input.action, to: input.target)
+        #expect(try MeetingParticipants.read(from: dir) == ["Busi"])
+        #expect(!FileManager.default.fileExists(atPath: old.appendingPathComponent("participants.json").path))
         selector.selectItem(at: 1)
         selector.sendAction(selector.action, to: selector.target)
+        let list = try #require(attendance.compactMap { $0 as? NSTableView }.first)
+        #expect(list.numberOfRows == 1)
         #expect(text("transcript")?.contains("Second answer.") == true)
         #expect(text("summary") == "Second summary.")
         withExtendedLifetime(window) {}

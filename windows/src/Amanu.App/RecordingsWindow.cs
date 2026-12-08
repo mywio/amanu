@@ -39,6 +39,7 @@ internal sealed class RecordingsWindow : Window
     private readonly TabControl engineTabs = new() { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     private readonly TextBlock processingStatus = Ui.Status("");
     private readonly StackPanel speakers = new() { Margin = new Thickness(12) };
+    private readonly MeetingParticipantsPane participants = new();
     private readonly TextBlock empty = Ui.Detail("");
     private readonly System.Windows.Controls.Button finish;
     private readonly System.Windows.Controls.Button retranscribe;
@@ -98,7 +99,8 @@ internal sealed class RecordingsWindow : Window
         toolbar.Children.Add(rootPath);
 
         tabs.Items.Add(new TabItem { Header = T("Transcript", "Расшифровка"), Content = transcript });
-        tabs.Items.Add(new TabItem { Header = T("Speakers", "Участники"), Content = Ui.Scroll(speakers) });
+        tabs.Items.Add(new TabItem { Header = T("Speakers", "Голоса"), Content = Ui.Scroll(speakers) });
+        tabs.Items.Add(new TabItem { Header = T("Participants", "Участники"), Content = participants });
         tabs.Items.Add(new TabItem { Header = T("Summary", "Саммари"), Content = summary });
         engineTabs.SelectionChanged += async (_, args) =>
         {
@@ -212,6 +214,7 @@ internal sealed class RecordingsWindow : Window
     {
         // Action availability follows the selection immediately, before reading previews.
         ++transcriptShown;
+        participants.ShowMeeting(Selected?.Item.Directory);
         speakers.Children.Clear();
         if (Selected is not { } row)
         {
