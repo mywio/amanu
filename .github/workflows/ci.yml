@@ -1,48 +1,50 @@
-name: Diagnose PR 3 tests on Intel Tahoe
+name: Validate PR 3 signed app on Apple Silicon Tahoe
 on:
   push:
     branches: [ci/pr-3-integration-787f5b0]
+
 permissions:
   contents: read
+  actions: read
+
 jobs:
-  test:
-    runs-on: macos-26-intel
-    timeout-minutes: 35
+  swift-tests-and-build:
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 459c3a4ca25890368918731c5ee045263e970517
-      - name: Run release script and landing checks
+          ref: 7f9b115175ab06828c15629932d278c0038d46d5
+      - name: Toolchain
         run: |
-          python3 landing/tests/check.py
-          python3 -m unittest discover -s Tests/scripts -p 'test_*.py'
-      - name: Build the test suite
-        run: |
-          make verify-localvqe
-          swift build --build-tests
-      - name: Run all Swift tests and sample a stalled process
+          swift --version
+          xcodebuild -version
+      - name: Build dependencies
+        run: command -v cmake >/dev/null || brew install cmake
+      - name: Prepare LocalVQE
+        run: make verify-localvqe
+      - name: Swift tests
+        run: swift test --no-parallel
         env:
           AMANU_REQUIRE_LOCALVQE: "1"
-          NSUnbufferedIO: "YES"
-        run: |
-          swift test --skip-build --no-parallel &
-          test_pid=$!
-          for attempt in {1..12}; do
-            sleep 15
-            kill -0 "$test_pid" 2>/dev/null || { wait "$test_pid"; exit $?; }
-          done
-          ps -axo pid,comm | grep -E 'swiftpm-testing|xctest|PackageTests' || true
-          for pid in $(pgrep -f '/swiftpm-testing|amanuPackageTests.xctest/Contents/MacOS' || true); do
-            sample "$pid" 2 -file "$RUNNER_TEMP/test-sample-$pid.txt" || true
-          done
-          for result in "$RUNNER_TEMP"/test-sample-*.txt; do
-            test -f "$result" && head -100 "$result"
-          done
-          wait "$test_pid"
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - uses: actions/download-artifact@v4
         with:
-          name: tahoe-swift-samples
-          path: ${{ runner.temp }}/test-sample-*.txt
-          if-no-files-found: ignore
-          retention-days: 1
+          name: amanu-universal-macos-test
+          run-id: 49609190931
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/amanu-package
+      - name: Verify the signed app and launch its Apple Silicon slice
+        run: |
+          cd "$RUNNER_TEMP/amanu-package"
+          ditto -x -k amanu-universal.zip .
+          codesign --verify --strict --verbose=2 Amanu.app
+          arch -arm64 ./Amanu.app/Contents/MacOS/Amanu --help >/dev/null
+      - name: Verify repaired Whisper on macOS with Metal residency enabled
+        timeout-minutes: 10
+        run: |
+          ASSET="$RUNNER_TEMP/whisper-b5130-metal-teardown-p1-xcframework.zip"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/mywio/amanu/releases/download/whisper-b5130-metal-teardown-p1/whisper-b5130-metal-teardown-p1-xcframework.zip \
+            -o "$ASSET"
+          echo "ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8  $ASSET" | shasum -a 256 -c -
+          bash scripts/test-whisper-metal-teardown.sh "$ASSET"
