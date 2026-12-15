@@ -17,11 +17,12 @@ class UpdateFeedLocationTests(unittest.TestCase):
         self.assertIsNotNone(channel)
         self.assertEqual(channel.findtext("link"), FEED_URL)
 
-    def test_new_builds_check_the_canonical_feed(self) -> None:
+    def test_mywio_builds_disable_upstream_updates(self) -> None:
         with INFO_PLIST.open("rb") as source:
             bundle_info = plistlib.load(source)
 
-        self.assertEqual(bundle_info.get("SUFeedURL"), FEED_URL)
+        self.assertNotIn("SUFeedURL", bundle_info)
+        self.assertIs(bundle_info.get("SUEnableAutomaticChecks"), False)
 
 
 if __name__ == "__main__":
