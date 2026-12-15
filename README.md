@@ -119,6 +119,7 @@ artifact names under `%USERPROFILE%\Amanu Recordings`:
 ├── transcript.md      # readable transcript with speaker names
 ├── transcript.json    # timed segments and engine provenance
 ├── speakers.json      # names, confidence, and supporting evidence
+├── participants.json  # optional list of manually added meeting participants
 ├── summary.md
 ├── meta.json          # timing, devices, trigger, and processing state
 └── transcribe.log
@@ -127,7 +128,10 @@ artifact names under `%USERPROFILE%\Amanu Recordings`:
 Audio can be discarded automatically after a successful transcript. If
 transcription fails, Amanu keeps the source recording so it can be tried again.
 The recordings window shows what is complete, pending, or failed for every
-session.
+session. In **Recordings → Participants**, enter a name and press **Add** or Return.
+Repeat for each person who attended. Select a name and press **Remove** to correct the
+list. This works without a transcript or calendar invite. The **Speakers** tab still
+lets you assign a name to a voice in a particular transcript.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="landing/assets/shots/en/recordings-dark.png?v=5653cdc661de">
