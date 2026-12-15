@@ -368,9 +368,36 @@ final class RecordingSession {
 
     private var liveAudioEverInstalled = false
 
-    // MARK: - pause
+    // MARK: - track mute and pause
 
     private(set) var isPaused = false
+    enum Track: Hashable { case mic, system }
+    private(set) var mutedTracks: Set<Track> = []
+
+    func setMuted(_ muted: Bool, for track: Track) {
+        guard mutedTracks.contains(track) != muted else { return }
+        if muted {
+            mutedTracks.insert(track)
+        } else {
+            mutedTracks.remove(track)
+        }
+        applyTrackMutes()
+    }
+
+    private func applyTrackMutes() {
+        let muteMic = isPaused || mutedTracks.contains(.mic)
+        let muteSystem = isPaused || mutedTracks.contains(.system)
+        if mic.isMuted != muteMic {
+            mic.isMuted = muteMic
+            mic.setLiveAudioPaused(muteMic)
+            // Withhold any PCM still waiting for a meeting-app observation.
+            if muteMic { mic.meetingMicGate?.close() }
+        }
+        if system.isMuted != muteSystem {
+            system.isMuted = muteSystem
+            system.setLiveAudioPaused(muteSystem)
+        }
+    }
 
     /// Keep capturing but write silence to both tracks. Capture is deliberately
     /// not torn down: rebuilding the tap and the engine mid-session is the
@@ -382,11 +409,7 @@ final class RecordingSession {
         guard !isPaused else { return }
         isPaused = true
         pausedSince = Date()
-        mic.setLiveAudioPaused(true)
-        system.setLiveAudioPaused(true)
-        mic.isMuted = true
-        mic.meetingMicGate?.close()
-        system.isMuted = true
+        applyTrackMutes()
     }
 
     func resume() {
@@ -394,10 +417,7 @@ final class RecordingSession {
         isPaused = false
         if let since = pausedSince { pausedFor += Date().timeIntervalSince(since) }
         pausedSince = nil
-        mic.isMuted = false
-        system.isMuted = false
-        mic.setLiveAudioPaused(false)
-        system.setLiveAudioPaused(false)
+        applyTrackMutes()
     }
 
     // MARK: - levels
