@@ -54,7 +54,8 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-          brew install cmake
+          command -v cmake >/dev/null || brew install cmake
+          cmake --version
       - name: Build reviewed binary from pinned upstream source and patch
         run: bash scripts/build-patched-whisper-xcframework.sh "$RUNNER_TEMP/whisper-metal"
       - name: Execute clean and intentionally leaked Metal teardown tests
