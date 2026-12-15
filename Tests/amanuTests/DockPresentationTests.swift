@@ -6,46 +6,35 @@ import Testing
 @Suite("Dock recording status", .serialized)
 @MainActor
 struct DockPresentationTests {
-    @Test("Recording uses the badge without replacing the application icon")
-    func recordingKeepsApplicationIcon() {
-        let application = NSApplication.shared
-        let previousIcon = application.applicationIconImage
-        let previousBadge = application.dockTile.badgeLabel
-        defer {
-            application.applicationIconImage = previousIcon
-            application.dockTile.badgeLabel = previousBadge
-        }
+    @Test("Recording updates the Dock badge and preserves the tile's icon")
+    func recordingKeepsIcon() {
+        let window = makeWindow()
+        let icon = NSImageView()
+        window.dockTile.contentView = icon
 
-        let installedIcon = NSImage(size: NSSize(width: 64, height: 64))
-        application.applicationIconImage = installedIcon
-        let iconBeforeUpdate = application.applicationIconImage?.tiffRepresentation
+        DockPresentation.update(state: .recording, elapsed: "1:23", tile: window.dockTile)
 
-        DockPresentation.update(
-            state: .recording, elapsed: "1:23", application: application)
-
-        #expect(application.applicationIconImage?.tiffRepresentation == iconBeforeUpdate)
-        #expect(application.dockTile.badgeLabel == "1:23")
+        #expect(window.dockTile.badgeLabel == "1:23")
+        #expect(window.dockTile.contentView === icon)
     }
 
-    @Test("Idle clears the badge without replacing the application icon")
-    func idleKeepsApplicationIcon() {
-        let application = NSApplication.shared
-        let previousIcon = application.applicationIconImage
-        let previousBadge = application.dockTile.badgeLabel
-        defer {
-            application.applicationIconImage = previousIcon
-            application.dockTile.badgeLabel = previousBadge
-        }
+    @Test("Idle clears the Dock badge and preserves the tile's icon")
+    func idleKeepsIcon() {
+        let window = makeWindow()
+        let icon = NSImageView()
+        window.dockTile.contentView = icon
+        window.dockTile.badgeLabel = "9:59"
 
-        let installedIcon = NSImage(size: NSSize(width: 64, height: 64))
-        application.applicationIconImage = installedIcon
-        application.dockTile.badgeLabel = "9:59"
-        let iconBeforeUpdate = application.applicationIconImage?.tiffRepresentation
+        DockPresentation.update(state: .idle, elapsed: nil, tile: window.dockTile)
 
-        DockPresentation.update(
-            state: .idle, elapsed: nil, application: application)
+        #expect(window.dockTile.badgeLabel == nil)
+        #expect(window.dockTile.contentView === icon)
+    }
 
-        #expect(application.applicationIconImage?.tiffRepresentation == iconBeforeUpdate)
-        #expect(application.dockTile.badgeLabel == nil)
+    // A window owns a real Dock tile without resolving the test host's default icon.
+    private func makeWindow() -> NSWindow {
+        _ = NSApplication.shared
+        return NSWindow(contentRect: NSRect(x: 0, y: 0, width: 64, height: 64),
+                        styleMask: .borderless, backing: .buffered, defer: true)
     }
 }

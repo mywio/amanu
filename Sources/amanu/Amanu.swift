@@ -45,7 +45,7 @@ struct Run: ParsableCommand {
         InterfaceLanguage.adoptFromSystem()
         let app = NSApplication.shared
         app.setActivationPolicy(Config.dockIcon() ? .regular : .accessory)
-        DockPresentation.update(state: .idle, elapsed: nil, application: app)
+        DockPresentation.update(state: .idle, elapsed: nil, tile: app.dockTile)
         if ApplicationRelocation.offerMoveIfNeeded() { return }
 
         // A copy started from a shell is not its own responsible process, so
@@ -1132,8 +1132,8 @@ enum DockPresentation {
     static func update(
         state: MenuBarController.State,
         elapsed: String?,
-        application: NSApplication = .shared
+        tile: NSDockTile = NSApplication.shared.dockTile
     ) {
-        application.dockTile.badgeLabel = state == .idle ? nil : elapsed
+        tile.badgeLabel = state == .idle ? nil : elapsed
     }
 }
