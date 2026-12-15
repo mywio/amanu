@@ -1,66 +1,48 @@
-name: PR 3 native Whisper source rebuild
-
-# Read-only validation only. The reviewed, immutable asset has already
-# been published at whisper-b5130-metal-teardown-p1. Never republish it
-# during PR checks or after this feature branch merges.
+name: Diagnose PR 3 tests on Intel Tahoe
 on:
   push:
     branches: [ci/pr-3-integration-787f5b0]
-
 permissions:
   contents: read
-
-concurrency:
-  group: native-rebuild-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  source-patch-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  test:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 787f5b033711117cb39075767034962cbcef819e
-      - name: Source teardown regression tests
-        run: python3 -m unittest discover -s scripts/tests -p 'test_whisper_metal_patch.py'
-      - name: Apply backport to exact upstream commit and reject leftover assertion
+          ref: 459c3a4ca25890368918731c5ee045263e970517
+      - name: Run release script and landing checks
         run: |
-          SRC="$RUNNER_TEMP/ggml-metal-device.m"
-          curl --fail --silent --show-error --location --retry 3 \
-            'https://raw.githubusercontent.com/ggml-org/whisper.cpp/927cfce34f31707e17f2bff35c349632fb9e2c3a/ggml/src/ggml-metal/ggml-metal-device.m' \
-            -o "$SRC"
-          python3 scripts/patch-whisper-metal.py "$SRC"
-          python3 scripts/patch-whisper-metal.py "$SRC"
-          ! grep -Fq 'GGML_ASSERT([rsets->data count] == 0)' "$SRC"
-          grep -Fq '[rset endResidency]' "$SRC"
-          grep -Fq '[rset removeAllAllocations]' "$SRC"
-
-  build-and-test:
-    needs: source-patch-tests
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 787f5b033711117cb39075767034962cbcef819e
-      - name: Toolchain
+          python3 landing/tests/check.py
+          python3 -m unittest discover -s Tests/scripts -p 'test_*.py'
+      - name: Build the test suite
         run: |
-          xcodebuild -version
-          swift --version
-          command -v cmake >/dev/null || brew install cmake
-          cmake --version
-      - name: Build reviewed binary from pinned upstream source and patch
-        run: bash scripts/build-patched-whisper-xcframework.sh "$RUNNER_TEMP/whisper-metal"
-      - name: Execute clean and intentionally leaked Metal teardown tests
-        timeout-minutes: 10
-        run: bash scripts/test-whisper-metal-teardown.sh "$RUNNER_TEMP/whisper-metal/whisper-b5130-metal-teardown-p1-xcframework.zip"
-      - name: Archive checksum-pinned XCFramework
-        uses: actions/upload-artifact@v4
+          make verify-localvqe
+          swift build --build-tests
+      - name: Run all Swift tests and sample a stalled process
+        env:
+          AMANU_REQUIRE_LOCALVQE: "1"
+          NSUnbufferedIO: "YES"
+        run: |
+          swift test --skip-build --no-parallel &
+          test_pid=$!
+          for attempt in {1..12}; do
+            sleep 15
+            kill -0 "$test_pid" 2>/dev/null || { wait "$test_pid"; exit $?; }
+          done
+          ps -axo pid,comm | grep -E 'swiftpm-testing|xctest|PackageTests' || true
+          for pid in $(pgrep -f '/swiftpm-testing|amanuPackageTests.xctest/Contents/MacOS' || true); do
+            sample "$pid" 2 -file "$RUNNER_TEMP/test-sample-$pid.txt" || true
+          done
+          for result in "$RUNNER_TEMP"/test-sample-*.txt; do
+            test -f "$result" && head -100 "$result"
+          done
+          wait "$test_pid"
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: whisper-b5130-metal-teardown-p1
-          path: ${{ runner.temp }}/whisper-metal/
-          if-no-files-found: error
-
+          name: tahoe-swift-samples
+          path: ${{ runner.temp }}/test-sample-*.txt
+          if-no-files-found: ignore
+          retention-days: 1
