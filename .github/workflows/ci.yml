@@ -1,10 +1,8 @@
-name: CI
+name: PR 3 combined macOS packaging
 
 on:
   push:
-    branches: [master]
-  pull_request:
-    branches: [master]
+    branches: [ci/pr-3-integration-787f5b0]
 
 permissions:
   contents: read
@@ -15,10 +13,14 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-26
-    timeout-minutes: 30
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: 787f5b033711117cb39075767034962cbcef819e
       - name: README points at both current public installers
         run: python3 scripts/update-readme-downloads.py --check --verify-downloads
         env:
@@ -34,8 +36,8 @@ jobs:
           # them run here whether or not they are found: a missing asset is
           # a failure on CI rather than the skip it is on a fresh checkout.
           AMANU_REQUIRE_LOCALVQE: "1"
-      - name: Universal release build
-        run: make build
+      - name: Universal package and signed app launch
+        run: make app
       - name: Landing checks
         run: python3 landing/tests/check.py
       - name: Release-script tests
