@@ -18,6 +18,33 @@ import Testing
 /// which is only one of the ways it has gone wrong.
 @Suite(.serialized)
 struct StatusWindowLayoutTests {
+    @Test("Main window mute controls target individual tracks and reset for the next recording", .speaking(.english))
+    @MainActor
+    func trackMuteControls() throws {
+        _ = NSApplication.shared
+        let window = StatusWindow()
+        var selected: Set<RecordingSession.Track> = []
+        window.onSetTrackMuted = { track, muted in
+            if muted { selected.insert(track) } else { selected.remove(track) }
+        }
+        window.update(state: .recording, elapsed: "0:00")
+        let buttons = try #require(window.view).allDescendants.compactMap { $0 as? NSButton }
+        let mic = try #require(buttons.first { $0.title == "Mute mic" })
+        let system = try #require(buttons.first { $0.title == "Mute system audio" })
+        mic.performClick(nil)
+        #expect(selected == [.mic])
+        system.performClick(nil)
+        #expect(selected == [.mic, .system])
+        window.update(state: .paused, elapsed: "0:01", mutedTracks: selected)
+        #expect(mic.state == .on && system.state == .on)
+        mic.performClick(nil)
+        #expect(selected == [.system])
+        window.update(state: .idle, elapsed: nil)
+        window.update(state: .recording, elapsed: "0:00")
+        #expect(mic.state == .off && system.state == .off)
+        withExtendedLifetime(window) {}
+    }
+
     @Test("Live speaker labels use the adaptive label colour", .speaking(.english))
     @MainActor
     func liveSpeakerLabelsFollowTheAppearance() throws {
@@ -130,9 +157,9 @@ struct StatusWindowLayoutTests {
         withExtendedLifetime(window) {}
     }
 
-    /// Every visible row exactly `spacing` below the one above it, the first
-    /// at the top inset, and — unless the window has been forced smaller than
-    /// its rows — a window tall enough to hold them.
+    /// Every visible row's alignment rectangle exactly `spacing` below the
+    /// one above it, the first at the top inset, and — unless the window has
+    /// been forced smaller than its rows — a window tall enough to hold them.
     @MainActor
     private func check(
         _ window: StatusWindow, _ panel: NSWindow, _ state: String, fitting: Bool = true
@@ -142,10 +169,13 @@ struct StatusWindowLayoutTests {
         let shown = rows.views.filter { !$0.isHidden }
         var expected = rows.edgeInsets.top
         for row in shown {
-            let top = rows.bounds.height - row.frame.maxY
+            // Auto Layout spaces alignment rectangles. Control frames also
+            // include bezel/shadow insets, which differ between macOS versions.
+            let alignment = row.alignmentRect(forFrame: row.frame)
+            let top = rows.bounds.maxY - alignment.maxY
             #expect(abs(top - expected) < 0.5,
                     "\(state): \(describe(row)) is at \(top), not \(expected)")
-            expected = top + row.frame.height + rows.spacing
+            expected = top + alignment.height + rows.spacing
         }
         guard fitting else { return }
         #expect(rows.fittingSize.height <= panel.contentLayoutRect.height + 0.5,

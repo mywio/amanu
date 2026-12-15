@@ -106,6 +106,27 @@ actor GigaAMEngine: TranscriptionEngine {
     }
 
     func release() async { await runtime.release() }
+
+    /// Use the same bounded decoder calls for microphone PCM without
+    /// materializing an audio file. GigaAM's short input window still applies
+    /// when the complete dictation is longer than a single utterance.
+    func transcribe(samples: [Float]) async throws -> String {
+        guard maximumSamples > 0 else { throw EngineError.invalidChunkDuration }
+        var parts: [String] = []
+        var offset = 0
+        while offset < samples.count {
+            try Task.checkCancellation()
+            let end = min(samples.count, offset + maximumSamples)
+            let chunk = offset == 0 && end == samples.count
+                ? samples : Array(samples[offset..<end])
+            let text = try await runtime.transcribe(samples: chunk)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            try Task.checkCancellation()
+            if !text.isEmpty { parts.append(text) }
+            offset = end
+        }
+        return parts.joined(separator: " ")
+    }
 }
 
 private final class GigaAMCPPRuntime: GigaAMRuntime, @unchecked Sendable {

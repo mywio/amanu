@@ -107,18 +107,11 @@ enum AudioLevel {
         ) else { return nil }
         silent.frameLength = buffer.frameLength
 
-        let frames = Int(buffer.frameLength)
-        let channels = Int(buffer.format.channelCount)
-        if let data = silent.floatChannelData {
-            for channel in 0..<channels { data[channel].update(repeating: 0, count: frames) }
-        } else if let data = silent.int16ChannelData {
-            for channel in 0..<channels { data[channel].update(repeating: 0, count: frames) }
-        } else if let data = silent.int32ChannelData {
-            for channel in 0..<channels { data[channel].update(repeating: 0, count: frames) }
-        } else {
-            // Unknown sample format: writing a buffer of uninitialized memory
-            // would be worse than writing nothing at all.
-            return nil
+        // Interleaved stereo has one plane of frames × channels samples.
+        // Clear the actual byte spans for either layout.
+        for plane in UnsafeMutableAudioBufferListPointer(silent.mutableAudioBufferList) {
+            guard let data = plane.mData else { return nil }
+            memset(data, 0, Int(plane.mDataByteSize))
         }
         return silent
     }

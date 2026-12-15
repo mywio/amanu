@@ -1,0 +1,57 @@
+name: Dictation macOS
+
+on:
+  pull_request:
+    paths:
+      - 'Sources/amanu/**'
+      - 'Tests/amanuTests/**'
+      - 'Package.swift'
+      - 'Package.resolved'
+      - '.github/workflows/dictation-macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dictation-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dictation:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compile application and test targets
+        id: build
+        run: swift build --build-tests
+      - name: Test application and dictation
+        timeout-minutes: 10
+        run: swift test --skip-build --no-parallel
+      - name: Verify packaged Whisper Metal teardown with residency enabled
+        timeout-minutes: 7
+        run: |
+          ASSET="$RUNNER_TEMP/whisper-b5130-metal-teardown-p1-xcframework.zip"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/mywio/amanu/releases/download/whisper-b5130-metal-teardown-p1/whisper-b5130-metal-teardown-p1-xcframework.zip \
+            -o "$ASSET"
+          echo "ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8  $ASSET" | shasum -a 256 -c -
+          bash scripts/test-whisper-metal-teardown.sh "$ASSET"
+      - name: Render dictation settings and indicator
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          mkdir -p "$RUNNER_TEMP/dictation-shots"
+          swift test --skip-build --no-parallel --filter 'WindowShots/dictation'
+        env:
+          AMANU_SHOTS: ${{ runner.temp }}/dictation-shots
+      - name: Keep native window renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dictation-macos-renders
+          path: ${{ runner.temp }}/dictation-shots
+          if-no-files-found: warn

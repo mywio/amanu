@@ -275,6 +275,7 @@ struct SessionMeta {
     let title: String?
     let attendees: [String]
     let app: String?
+    var meetingMicIntervals: [MeetingMicInterval]? = nil
 
     var isSingleSource: Bool {
         tracks.count == 1 && tracks[0].speaker == "speaker"
@@ -329,11 +330,20 @@ struct SessionMeta {
                 channel: channels["source"]))
         }
         let calendar = json["calendar"] as? [String: Any]
+        var intervals: [MeetingMicInterval]?
+        if let rows = json["meeting_mic_intervals"] as? [[String: Any]] {
+            intervals = rows.compactMap { row in
+                guard let start = row["start_ms"] as? Int, let end = row["end_ms"] as? Int,
+                      start >= 0, end >= start, let raw = row["state"] as? String,
+                      let state = MeetingMicState(rawValue: raw), state != .unmuted else { return nil }
+                return MeetingMicInterval(start_ms: start, end_ms: end, state: state)
+            }
+        }
         return SessionMeta(
             tracks: tracks,
             title: (json["title"] as? String) ?? (calendar?["title"] as? String),
             attendees: calendar?["attendees"] as? [String] ?? [],
-            app: json["app"] as? String
+            app: json["app"] as? String, meetingMicIntervals: intervals
         )
     }
 }

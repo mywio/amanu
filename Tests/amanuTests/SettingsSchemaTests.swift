@@ -216,7 +216,7 @@ struct SettingsSchemaTests {
             .flatMap(\.entries)
             .filter(\.askedInSetup)
             .map { $0.path.joined(separator: ".") })
-        #expect(held == [
+        var expected: Set<String> = [
             // The switch at the foot of the form.
             "auto_record.enabled",
             // Both transcription switches off.
@@ -227,8 +227,6 @@ struct SettingsSchemaTests {
             "transcription.cloud",
             // The local-engine picker beside the local switch.
             "transcription.local_engine",
-            // The live-transcript switch — Apple Silicon only, on both sides.
-            "live_transcription.enabled",
             // Files: the switch, and the folder chosen with an open panel.
             "keep_audio",
             "recordings_dir",
@@ -241,7 +239,10 @@ struct SettingsSchemaTests {
             "dock_icon",
             // The final, default-on switch in both Setup and Settings.
             "analytics",
-        ])
+        ]
+        // Setup and the schema both omit the live-transcript switch on Intel.
+        if Platform.supportsLocalModels { expected.insert("live_transcription.enabled") }
+        #expect(held == expected)
     }
 
     /// The two that stay on both tabs, and why: setup asks them, but cannot

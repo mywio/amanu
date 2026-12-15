@@ -15,6 +15,7 @@ import AppKit
 final class StatusWindow {
     var onToggle: (() -> Void)?
     var onTogglePause: (() -> Void)?
+    var onSetTrackMuted: ((RecordingSession.Track, Bool) -> Void)?
     var onToggleAutoRecord: (() -> Void)?
     var onToggleLive: ((Bool) -> Void)?
     var onOpenFolder: (() -> Void)?
@@ -28,6 +29,7 @@ final class StatusWindow {
     private let rows = NSStackView()
     private let icon = NSImageView()
     private let stateLabel = NSTextField(labelWithString: localised("ready", "готов"))
+    private let meetingMicLabel = NSTextField(labelWithString: "")
     private let transcriptionLabel = NSTextField(labelWithString: "")
     /// What is wrong with the config file, when something is — see
     /// `Config.Problem`. Hidden, and so no row at all, the rest of the time.
@@ -36,6 +38,11 @@ final class StatusWindow {
         title: localised("Start recording", "Начать запись"), target: nil, action: nil)
     private let pauseButton = NSButton(
         title: localised("Pause", "Пауза"), target: nil, action: nil)
+    private let muteRow = NSStackView()
+    private let muteMic = NSButton(
+        checkboxWithTitle: localised("Mute mic", "Выкл. микрофон"), target: nil, action: nil)
+    private let muteSystem = NSButton(
+        checkboxWithTitle: localised("Mute system audio", "Выкл. звук системы"), target: nil, action: nil)
     private let autoRecordCheckbox = NSButton(
         checkboxWithTitle: localised("Record meetings automatically", "Записывать встречи автоматически"),
         target: nil, action: nil)
@@ -96,6 +103,8 @@ final class StatusWindow {
         // transcription line, on a Mac with nothing to transcribe, is never
         // told at all. An empty label is still a row: it left a blank line
         // under the state and 22 points of window paying for it.
+        meetingMicLabel.isHidden = true
+        meetingMicLabel.font = .systemFont(ofSize: 11)
         transcriptionLabel.isHidden = true
         decisionLabel.isHidden = true
         configProblemLabel.font = .systemFont(ofSize: 11)
@@ -117,6 +126,19 @@ final class StatusWindow {
         toggleButton.action = #selector(toggleClicked)
         pauseButton.action = #selector(pauseClicked)
         pauseButton.isEnabled = false
+
+        muteMic.target = self
+        muteMic.action = #selector(muteMicClicked)
+        muteMic.toolTip = localised("Mute your microphone in this recording only.",
+                                    "Выключить микрофон только в этой записи.")
+        muteSystem.target = self
+        muteSystem.action = #selector(muteSystemClicked)
+        muteSystem.toolTip = localised("Mute playback audio in this recording only.",
+                                       "Выключить звук системы только в этой записи.")
+        muteRow.orientation = .horizontal
+        muteRow.spacing = 12
+        muteRow.setViews([muteMic, muteSystem], in: .leading)
+        muteRow.isHidden = true
 
         autoRecordCheckbox.target = self
         autoRecordCheckbox.action = #selector(autoRecordClicked)
@@ -203,7 +225,7 @@ final class StatusWindow {
 
         importStatus.onCancel = { [weak self] in self?.onCancelImport?() }
         rows.setViews([
-            header, configProblemLabel, transcriptionLabel, buttons, autoRecordCheckbox, decisionLabel,
+            header, meetingMicLabel, configProblemLabel, transcriptionLabel, buttons, muteRow, autoRecordCheckbox, decisionLabel,
             importStatus, importButton, openFolder, manage, liveSection,
         ], in: .top)
         rows.orientation = .vertical
@@ -308,8 +330,14 @@ final class StatusWindow {
         panel.orderOut(nil)
     }
 
-    func update(state: MenuBarController.State, elapsed: String?) {
+    func update(state: MenuBarController.State, elapsed: String?, mutedTracks: Set<RecordingSession.Track> = []) {
         let recording = state != .idle
+        muteMic.state = mutedTracks.contains(.mic) ? .on : .off
+        muteSystem.state = mutedTracks.contains(.system) ? .on : .off
+        if muteRow.isHidden == recording {
+            muteRow.isHidden = !recording
+            if recording { growToFitContent() }
+        }
         icon.image = FeatherIcon.image(
             size: 18,
             color: FeatherIcon.color(recording: recording, paused: state == .paused)
@@ -336,6 +364,18 @@ final class StatusWindow {
             pauseButton.title = localised("Resume", "Продолжить")
             pauseButton.isEnabled = true
         }
+    }
+
+    func updateMeetingMic(_ state: MeetingMicState?, recording: Bool, micTrackMuted: Bool) {
+        let text = MeetingMicState.recordingStatus(state, recording: recording, micTrackMuted: micTrackMuted) ?? ""
+        guard meetingMicLabel.stringValue != text else { return }
+        meetingMicLabel.toolTip = state == .unverified && !micTrackMuted ? localised(
+            "Allow Amanu in System Settings → Privacy & Security → Accessibility and show the meeting controls.",
+            "Разрешите amanu универсальный доступ в настройках конфиденциальности и откройте элементы управления встречей."
+        ) : nil
+        meetingMicLabel.stringValue = text
+        meetingMicLabel.isHidden = !recording
+        growToFitContent()
     }
 
     func updateTranscription(_ text: String?) {
@@ -519,6 +559,8 @@ final class StatusWindow {
 
     @objc private func toggleClicked() { onToggle?() }
     @objc private func pauseClicked() { onTogglePause?() }
+    @objc private func muteMicClicked() { onSetTrackMuted?(.mic, muteMic.state == .on) }
+    @objc private func muteSystemClicked() { onSetTrackMuted?(.system, muteSystem.state == .on) }
     @objc private func autoRecordClicked() { onToggleAutoRecord?() }
     @objc private func liveClicked() { onToggleLive?(liveCheckbox.state == .on) }
     @objc private func liveRevealClicked() {

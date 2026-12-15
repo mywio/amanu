@@ -730,6 +730,8 @@ struct SetupTests {
         let gigaAM = try #require(form.view.allDescendants
             .compactMap { $0 as? ChoiceCard }
             .first { $0.id == "gigaam" })
+        let previousLocalEngine = store.localEngine
+        #expect(gigaAM.isEnabled == Platform.supportsLocalModels)
         let event = try #require(NSEvent.mouseEvent(
             with: .leftMouseDown,
             location: NSPoint(x: 120, y: 40),
@@ -743,7 +745,8 @@ struct SetupTests {
 
         gigaAM.mouseDown(with: event)
 
-        #expect(store.localEngine == "gigaam")
+        #expect(store.localEngine == (
+            Platform.supportsLocalModels ? "gigaam" : previousLocalEngine))
         #expect(store.engine == "assemblyai")
     }
 
@@ -762,7 +765,7 @@ struct SetupTests {
         let tabs = try #require(panel.contentView?.allDescendants
             .compactMap { $0 as? NSTabView }.first)
 
-        #expect(tabs.tabViewItems.map(\.label) == ["Setup", "Advanced", "Audio Devices"])
+        #expect(tabs.tabViewItems.map(\.label) == ["Setup", "Advanced", "Audio Devices", "Dictation"])
         // Only the selected tab is in the hierarchy, and setup is the one a
         // person opening settings should land on.
         let cards = panel.contentView?.allDescendants.compactMap { $0 as? ChoiceCard } ?? []

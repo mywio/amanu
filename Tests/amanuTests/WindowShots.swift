@@ -116,6 +116,104 @@ struct WindowShots {
         try write(panel, "settings-setup-switched-back-to-dark")
     }
 
+    @Test("Dictation settings at both ends, in both appearances and window widths", .freshHome)
+    @MainActor
+    func dictationSettingsWindow() throws {
+        _ = NSApplication.shared
+        let originalAppearance = NSApp.appearance
+        defer { NSApp.appearance = originalAppearance }
+
+        // This is a settings fixture only: enabling the option does not create
+        // a coordinator, register a shortcut, download a model, or open a mic.
+        var settings = DictationSettings.defaults
+        settings.enabled = true
+        settings.shortcutMode = .hold
+        settings.outputMode = .insertAtCursor
+        settings.indicatorPlacement = .custom
+        settings.indicatorPosition = .init(x: 0.72, y: 0.24)
+        try DictationSettingsStore.save(settings)
+
+        var owners: [Any] = []
+        defer { withExtendedLifetime(owners) {} }
+        for (name, appearance) in [("light", light), ("dark", dark)] {
+            let panel = try settingsPanel(builtIn: appearance, keeping: &owners)
+            defer { panel.close() }
+            let tabs = try tabs(of: panel)
+            let tab = try #require(tabs.tabViewItems.first { ($0.identifier as? String) == "Dictation" })
+            tabs.selectTabViewItem(tab)
+
+            for width in [700, 640] {
+                panel.setContentSize(NSSize(width: CGFloat(width), height: 900))
+                scrollToTop(in: tab.view)
+                let prefix = "settings-dictation-\(name)-\(width)"
+                try write(panel, "\(prefix)-top")
+                try writeTree(panel, "\(prefix)-tree")
+                scrollToBottom(in: tab.view)
+                try write(panel, "\(prefix)-bottom")
+            }
+        }
+    }
+
+    @Test("The dictation indicator in every working state and at both size limits")
+    @MainActor
+    func dictationIndicator() throws {
+        _ = NSApplication.shared
+        let originalAppearance = NSApp.appearance
+        defer { NSApp.appearance = originalAppearance }
+
+        let states: [(String, DictationPhase, String)] = [
+            ("preparing", .preparing, localised("Preparing local model…", "Подготовка локальной модели…")),
+            ("listening", .listening, localised("Listening", "Слушаю")),
+            ("processing", .processing, localised("Transcribing locally…", "Локальная расшифровка…")),
+            ("copied", .completed, localised("Copied to clipboard.", "Скопировано в буфер обмена.")),
+            ("failed", .failed, localised("The microphone is unavailable.", "Микрофон недоступен.")),
+        ]
+
+        for (name, appearance) in [("light", light), ("dark", dark)] {
+            NSApp.appearance = appearance
+            let existing = Set(NSApp.windows.map { ObjectIdentifier($0) })
+            var created: DictationIndicator?
+            appearance?.performAsCurrentDrawingAppearance { created = DictationIndicator() }
+            let indicator = try #require(created)
+            var settings = DictationSettings.defaults
+            settings.indicatorPlacement = .center
+            indicator.show(phase: .idle, message: localised("Dictation", "Диктовка"), settings: settings)
+            let panel = try #require(NSApp.windows.first {
+                !existing.contains(ObjectIdentifier($0)) && $0 is NSPanel
+                    && $0.accessibilityLabel() == localised("Dictation status", "Состояние диктовки")
+            })
+            panel.appearance = appearance
+            defer { indicator.hide(); panel.close(); withExtendedLifetime(indicator) {} }
+
+            for (stateName, phase, message) in states {
+                indicator.show(phase: phase, message: message, elapsed: 72, level: 0.58, settings: settings)
+                // The production entry point sizes the panel. Hide it before
+                // caching its views so this diagnostic does not leave floating
+                // UI on a developer's desktop between exposures.
+                panel.orderOut(nil)
+                if panel.contentView?.bounds.isEmpty != false {
+                    panel.setContentSize(NSSize(width: 370, height: 62))
+                }
+                let prefix = "dictation-indicator-\(name)-\(stateName)"
+                try write(panel, prefix)
+                try writeTree(panel, "\(prefix)-tree")
+            }
+
+            for (sizeName, scale) in [("small", 0.75), ("large", 2.0)] {
+                settings.indicatorScale = scale
+                indicator.show(phase: .listening, message: localised("Listening", "Слушаю"),
+                               elapsed: 359, level: 0.58, settings: settings)
+                panel.orderOut(nil)
+                if panel.contentView?.bounds.isEmpty != false {
+                    panel.setContentSize(NSSize(width: 370 * scale, height: 62 * scale))
+                }
+                let prefix = "dictation-indicator-\(name)-\(sizeName)"
+                try write(panel, prefix)
+                try writeTree(panel, "\(prefix)-tree")
+            }
+        }
+    }
+
     /// The About window, which is small enough that both appearances fit in
     /// one pass and has no state to drive it through. What there is to see is
     /// the spacing: an icon, a name, a version and three links, centred, and
@@ -173,6 +271,20 @@ struct WindowShots {
             let hidden = document.frame.height - scroll.contentView.bounds.height
             guard hidden > 0 else { continue }
             scroll.contentView.scroll(to: NSPoint(x: 0, y: hidden))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        view.layoutSubtreeIfNeeded()
+    }
+
+    @MainActor
+    private func scrollToTop(in view: NSView?) {
+        guard let view else { return }
+        view.layoutSubtreeIfNeeded()
+        var pending = [view]
+        while let next = pending.popLast() {
+            pending.append(contentsOf: next.subviews)
+            guard let scroll = next as? NSScrollView else { continue }
+            scroll.contentView.scroll(to: .zero)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
         view.layoutSubtreeIfNeeded()
@@ -275,6 +387,16 @@ struct WindowShots {
     }
 
     // MARK: - the listing
+
+    @MainActor
+    private func writeTree(_ panel: NSWindow, _ name: String) throws {
+        let root = try #require(panel.contentView)
+        root.layoutSubtreeIfNeeded()
+        var lines: [String] = []
+        describe(root, in: root, depth: 0, into: &lines)
+        try lines.joined(separator: "\n").write(
+            toFile: "\(directory)/\(name).txt", atomically: true, encoding: .utf8)
+    }
 
     @MainActor
     private func describe(

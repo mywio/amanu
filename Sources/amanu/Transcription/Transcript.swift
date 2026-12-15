@@ -14,6 +14,7 @@ struct Transcript: Codable {
     let model: String
     let created_at: String
     let segments: [Segment]
+    var meeting_mic_intervals: [MeetingMicInterval]? = nil
 
     /// Render transcript.md, then write transcript.json as the completion
     /// marker. Both writes are atomic (temp file + rename), and writing the
@@ -57,7 +58,8 @@ struct Transcript: Codable {
                     end_ms: $0.end_ms,
                     text: $0.text
                 )
-            }
+            },
+            meeting_mic_intervals: meeting_mic_intervals
         )
     }
 
@@ -72,18 +74,24 @@ struct Transcript: Codable {
             lines.append("speakers: " + named.joined(separator: ", "))
         }
         lines.append("")
-        if Self.formatsTurns(engine) {
-            for paragraph in paragraphs(names: names) {
-                lines.append("**[\(Self.clock(paragraph.start_ms))] \(paragraph.speaker):** \(paragraph.text)")
-                lines.append("")
-            }
-        } else {
-            for segment in segments {
-                let who = names?.name(for: segment.speaker) ?? segment.speaker
-                lines.append("**[\(Self.clock(segment.start_ms))] \(who):** \(segment.text)")
-                lines.append("")
+        let turns = Self.formatsTurns(engine) ? paragraphs(names: names) : segments.map {
+            Paragraph(speaker: names?.name(for: $0.speaker) ?? $0.speaker,
+                      start_ms: $0.start_ms, end_ms: $0.end_ms, text: $0.text)
+        }
+        var markers = (meeting_mic_intervals ?? []).makeIterator()
+        var marker = markers.next()
+        func emitMarkers(through time: Int) {
+            while let current = marker, current.start_ms <= time {
+                let range = Self.markerClock(current.start_ms) + "–" + Self.markerClock(current.end_ms)
+                lines += ["*[\(range)] \(current.marker)*", ""]
+                marker = markers.next()
             }
         }
+        for turn in turns {
+            emitMarkers(through: turn.start_ms)
+            lines += ["**[\(Self.clock(turn.start_ms))] \(turn.speaker):** \(turn.text)", ""]
+        }
+        emitMarkers(through: .max)
         return lines.joined(separator: "\n")
     }
 
@@ -126,6 +134,10 @@ struct Transcript: Codable {
         let start_ms: Int
         var end_ms: Int
         var text: String
+    }
+
+    private static func markerClock(_ ms: Int) -> String {
+        clock(ms) + String(format: ".%03d", ms % 1000)
     }
 
     private static func clock(_ ms: Int) -> String {

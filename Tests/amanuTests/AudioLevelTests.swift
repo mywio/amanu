@@ -37,6 +37,9 @@ struct AudioLevelTests {
         samples[2] = -0.75
         samples[3] = 0
         #expect(try #require(AudioLevel.peak(of: buffer)) >= 0.74)
+        let muted = try #require(AudioLevel.silence(like: buffer))
+        #expect(muted.frameLength == buffer.frameLength)
+        #expect(AudioLevel.peak(of: muted) == 0)
     }
 
     @Test("Full-scale negative 32-bit PCM is measured without overflow")

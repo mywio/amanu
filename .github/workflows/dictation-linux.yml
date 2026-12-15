@@ -1,0 +1,53 @@
+name: Linux dictation
+
+on:
+  pull_request:
+    paths:
+      - 'linux/**'
+      - '.github/workflows/dictation-linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dictation-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: linux/dictation/pyproject.toml
+      - name: Install desktop runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
+      - name: Install dictation and test tools
+        run: python -m pip install -e 'linux/dictation[test,build]'
+      - name: Check real runtime imports
+        run: |
+          python -c 'import sounddevice, faster_whisper, ctranslate2; print(sounddevice.get_portaudio_version()); print(ctranslate2.get_supported_compute_types("cpu"))'
+          amanu-dictation --version
+      - name: Run fileless capture, cancellation, settings and UI tests
+        run: python -m pytest linux/dictation/tests -q --junitxml=linux/dictation/artifacts/results.xml
+      - name: Render actual Qt settings and indicator
+        run: python linux/dictation/tests/render_ui.py linux/dictation/artifacts
+      - name: Build installable wheel and source distribution
+        run: python -m build linux/dictation --outdir linux/dictation/dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: amanu-dictation-linux
+          path: |
+            linux/dictation/dist/*
+            linux/dictation/artifacts/*
+          if-no-files-found: error

@@ -27,13 +27,16 @@ let package = Package(
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]
         ),
-        // Stable v1.9.4 and nightly b5130 are the same signed upstream commit
-        // (927cfce), but the stable release was published without artifacts.
-        // b5130 is therefore the official universal XCFramework for v1.9.4.
+        // Official b5130 (927cfce) has a Metal residency-set teardown
+        // assertion that aborts the application on Quit. MyWio rebuilds its
+        // macOS slice with the reviewed upstream cleanup backport while
+        // retaining the official C ABI and other platform slices.
+        // Immutable prerelease: scripts/build-patched-whisper-xcframework.sh
+        // Provenance, test procedure: docs/whisper-metal-teardown.md
         .binaryTarget(
             name: "WhisperFramework",
-            url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5130/whisper-b5130-xcframework.zip",
-            checksum: "033a43b0174e8cf9b366f72e4a428cdcf126f93ad1c87d3fa119a96bed6f231a"
+            url: "https://github.com/mywio/amanu/releases/download/whisper-b5130-metal-teardown-p1/whisper-b5130-metal-teardown-p1-xcframework.zip",
+            checksum: "ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8"
         ),
         // Handy's native ggml runtime. It supports GigaAM-v3 GGUF models on
         // Metal and CPU without embedding Python, PyTorch or ONNX Runtime.

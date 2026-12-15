@@ -9,8 +9,8 @@ speakers, writes a detailed summary, and keeps the complete record in an ordinar
 on your computer.
 
 [Website](https://amanu.me/) ·
-[Download for macOS](https://github.com/gsamat/amanu/releases/download/v0.6.5/amanu-v0.6.5-macos-universal.dmg) ·
-[Download for Windows](https://github.com/gsamat/amanu/releases/download/windows-v0.6.6/Amanu-0.6.6-Setup.exe) ·
+[Download for macOS](https://github.com/gsamat/amanu/releases/download/v0.6.7/amanu-v0.6.7-macos-universal.dmg) ·
+[Download for Windows](https://github.com/gsamat/amanu/releases/download/windows-v0.6.8/Amanu-0.6.8-Setup.exe) ·
 [MIT license](LICENSE)
 
 | | macOS | Windows |
@@ -25,7 +25,7 @@ on your computer.
 | Calendar context | Optional | No calendar integration |
 
 <!-- public-download-versions:start -->
-The current public downloads are macOS **0.6.5** and Windows **0.6.6**.
+The current public downloads are macOS **0.6.7** and Windows **0.6.8**.
 <!-- public-download-versions:end -->
 
 Release builds read their version from the root `VERSION` file. The platforms
@@ -119,6 +119,7 @@ artifact names under `%USERPROFILE%\Amanu Recordings`:
 ├── transcript.md      # readable transcript with speaker names
 ├── transcript.json    # timed segments and engine provenance
 ├── speakers.json      # names, confidence, and supporting evidence
+├── participants.json  # optional list of manually added meeting participants
 ├── summary.md
 ├── meta.json          # timing, devices, trigger, and processing state
 └── transcribe.log
@@ -127,7 +128,10 @@ artifact names under `%USERPROFILE%\Amanu Recordings`:
 Audio can be discarded automatically after a successful transcript. If
 transcription fails, Amanu keeps the source recording so it can be tried again.
 The recordings window shows what is complete, pending, or failed for every
-session.
+session. In **Recordings → Participants**, enter a name and press **Add** or Return.
+Repeat for each person who attended. Select a name and press **Remove** to correct the
+list. This works without a transcript or calendar invite. The **Speakers** tab still
+lets you assign a name to a voice in a particular transcript.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="landing/assets/shots/en/recordings-dark.png?v=5653cdc661de">
@@ -145,6 +149,18 @@ from an idealized recording pipeline.
   tap on macOS, or WASAPI process loopback on Windows, captures the call
   directly. That is why Amanu is not tied to a Zoom or
   Google Meet integration.
+- **Meeting mute on macOS.** For recordings attributed to Teams, Slack or a
+  browser, Amanu checks the meeting's local microphone control. Grant Amanu
+  access in **System Settings → Privacy & Security → Accessibility**. Teams
+  and Slack desktop and the Teams, Google Meet and Slack web controls are
+  recognised by their English labels. If a control disappears, a tab is
+  hidden, or access is denied, Amanu withholds local audio until it verifies
+  that the mic is on. The far-end track continues. The status window and
+  menu show the current reading. The saved transcript marks muted and
+  unverified intervals separately. Detection samples the controls about
+  every 200 ms. A complete mute and unmute between two readings can be missed.
+  Manual recordings with no recognised call app or meeting link capture the
+  microphone independently.
 - **The two sides stay separate.** Amanu records the microphone and system
   audio independently, aligns them on one clock, and archives them as the left
   and right channels of one file. AssemblyAI receives the same separation as
@@ -289,6 +305,11 @@ Windows validates the publisher's signature; Microsoft is the certificate
 service, while Fands Software LLC is the application's publisher.
 
 ## Build from source
+
+The `feat/local-dictation` branch adds local voice dictation to the macOS and
+Windows apps, plus a Linux desktop companion. For setup, shortcuts, settings
+and desktop limitations in these feature-branch builds, see the
+[local dictation guide](docs/local-dictation.md).
 
 ### macOS
 

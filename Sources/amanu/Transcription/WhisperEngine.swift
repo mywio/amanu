@@ -143,6 +143,33 @@ actor WhisperEngine: TranscriptionEngine {
     func release() async {
         await runtime.release()
     }
+
+    /// Dictation already owns normalized PCM. Feeding the native runtime
+    /// directly keeps utterances out of temporary audio files and meeting
+    /// storage. The runtime's no_context option isolates successive calls.
+    func transcribe(samples: [Float], language: String?) async throws -> String {
+        guard maximumSamples > 0 else { throw EngineError.invalidChunkDuration }
+        var parts: [String] = []
+        var offset = 0
+        while offset < samples.count {
+            try Task.checkCancellation()
+            let end = min(samples.count, offset + maximumSamples)
+            let chunk = offset == 0 && end == samples.count
+                ? samples : Array(samples[offset..<end])
+            let decoded = try await runtime.transcribe(samples: chunk, language: language) { _ in }
+            try Task.checkCancellation()
+            parts += decoded.compactMap { segment in
+                let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : text
+            }
+            offset = end
+        }
+        return parts.joined(separator: " ")
+    }
+
+    nonisolated static func supportsLanguage(_ code: String) -> Bool {
+        code.withCString { whisper_lang_id($0) >= 0 }
+    }
 }
 
 /// Sequential AVFoundation conversion into fixed-size mono float buffers.
@@ -248,6 +275,10 @@ private final class WhisperCPPRuntime: WhisperRuntime, @unchecked Sendable {
             try contextLock.withLock {
                 if context != nil { return }
                 var params = whisper_context_default_params()
+                // The pinned MyWio XCFramework contains the reviewed ggml
+                // Metal teardown fix. Exercise the normal Metal residency
+                // path; a forced GGML_METAL_NO_RESIDENCY override would mask
+                // a regression in the corrected native dependency.
                 params.use_gpu = true
                 context = model.path.withCString { whisper_init_from_file_with_params($0, params) }
                 guard context != nil else { throw RuntimeError.modelLoadFailed(model) }

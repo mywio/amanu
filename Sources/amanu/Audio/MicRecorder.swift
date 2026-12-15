@@ -162,6 +162,7 @@ final class MicRecorder: @unchecked Sendable {
         var lastBufferAt: Date?
         var lastSoundAt: Date?
         var levelMeasurable = true
+        var meetingGate: MeetingMicGate?
         var muted = false
         /// Every restart, and the dead span still open. Opened on the main
         /// thread when capture is torn down, closed by the tap callback whose
@@ -210,6 +211,11 @@ final class MicRecorder: @unchecked Sendable {
     /// Every route change this session survived, in order. Read on stop, for
     /// meta.json.
     var restarts: [Restart] { state.withLock { $0.log.entries } }
+
+    var meetingMicGate: MeetingMicGate? {
+        get { state.withLock { $0.meetingGate } }
+        set { state.withLock { $0.meetingGate = newValue } }
+    }
 
     /// While muted, capture continues but silence is written in place of the
     /// real audio: the file keeps growing on the wall clock, so timestamps
@@ -414,6 +420,7 @@ final class MicRecorder: @unchecked Sendable {
         }
         // Whatever a gap left queued belongs in the file before it is let go,
         // and with the tap removed nothing more can be added.
+        meetingMicGate?.close()
         writer?.drain()
         file = nil
         lastBufferAt = nil
@@ -694,13 +701,13 @@ final class MicRecorder: @unchecked Sendable {
     private func writeTracked(_ buffer: AVAudioPCMBuffer, to writer: TrackWriter) {
         let silence = pendingGap(before: buffer, rate: writer.file.processingFormat.sampleRate)
         let peak = AudioLevel.peak(of: buffer)
-        let muted: Bool = state.withLock { s in
+        let (muted, gate) = state.withLock { s in
             if let peak {
                 if peak >= AudioLevel.speechThreshold { s.lastSoundAt = Date() }
             } else {
                 s.levelMeasurable = false
             }
-            return s.muted
+            return (s.muted, s.meetingGate)
         }
 
         var outgoing = buffer
@@ -708,8 +715,15 @@ final class MicRecorder: @unchecked Sendable {
             guard let silent = AudioLevel.silence(like: buffer) else { return }
             outgoing = silent
         }
-        writer.write(outgoing, after: silence)
-        liveAudio.forward(outgoing)
+        if let gate {
+            gate.receive(outgoing, now: ProcessInfo.processInfo.systemUptime) { [liveAudio] approved in
+                writer.write(approved, after: silence)
+                liveAudio.forward(approved)
+            }
+        } else {
+            writer.write(outgoing, after: silence)
+            liveAudio.forward(outgoing)
+        }
     }
 
     /// Never install a raw tap when an input's client and hardware formats
@@ -999,6 +1013,7 @@ final class MicRecorder: @unchecked Sendable {
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
         }
+        meetingMicGate?.close()
         // The gap is only marked here, not written: the first buffer of the
         // new engine is the only thing that knows how long the dead span
         // really was. Starting a device takes a few hundred milliseconds, and
@@ -1093,6 +1108,7 @@ final class MicRecorder: @unchecked Sendable {
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
 
+        meetingMicGate?.close()
         if attachedReusingFile {
             // Mid-session the "silent prefix" is a meeting. Keep the file and
             // the wall clock; give up only the cancellation.

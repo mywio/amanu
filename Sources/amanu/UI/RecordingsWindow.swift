@@ -35,6 +35,7 @@ final class RecordingsWindow: NSObject {
     private let detailTitle = NSTextField(labelWithString: "")
     private let openingLabel = NSTextField(labelWithString: "")
     private let speakersStack = NSStackView()
+    private let participants = MeetingParticipantsView()
     private let finishButton = NSButton()
     private let retranscribeButton = NSButton()
     private let openTranscriptButton = NSButton()
@@ -267,7 +268,8 @@ final class RecordingsWindow: NSObject {
         for (id, label, view) in [
             ("summary", localised("Summary", "Саммари"), previewScroll(summaryText)),
             ("transcript", localised("Transcript", "Расшифровка"), previewScroll(transcriptText)),
-            ("speakers", localised("Speakers", "Участники"), speakersPane),
+            ("speakers", localised("Speakers", "Голоса"), speakersPane),
+            ("participants", localised("Participants", "Участники"), participants),
         ] as [(String, String, NSView)] {
             let tab = NSTabViewItem(identifier: id)
             tab.label = label
@@ -430,6 +432,7 @@ final class RecordingsWindow: NSObject {
     }
 
     private func showDetail() {
+        participants.show(selected?.dir)
         if versionSession != selected?.dir {
             versionSession = selected?.dir
             versionKey = nil
