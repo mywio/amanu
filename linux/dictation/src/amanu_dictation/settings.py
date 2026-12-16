@@ -20,11 +20,11 @@ COMPUTE_TYPES = ("auto", "int8", "int8_float32", "float32", "float16", "int8_flo
 
 
 def config_path() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "amanu-dictation" / "settings.json"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "amanu-dictation" / "settings.json"
 
 
 def model_cache() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "amanu-dictation" / "models"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "amanu-dictation" / "models"
 
 
 def normalize_shortcut(value: str) -> str:

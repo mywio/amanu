@@ -379,6 +379,7 @@ final class AppController {
         }
         dictation.onStateChange = { [weak self] phase, message in
             guard let self else { return }
+            if !phase.isBusy { updates.recordingDidFinish() }
             menuBar.updateDictation(phase: phase, message: message,
                 enabled: DictationSettingsStore.load().enabled, canCopy: dictation.lastText != nil)
             if settingsBuilt { self.settings.showDictationStatus(message, busy: phase.isBusy) }
@@ -616,12 +617,16 @@ final class AppController {
     /// cancellation handler and staging-folder cleanup rather than leaving a
     /// half-written `.import-*` folder behind.
     func prepareForTermination(completion: @escaping () -> Void) -> Bool {
-        guard let running = mediaImportTask else { return false }
-        imports.close()
-        running.cancel()
-        Task { [mediaImport] in
-            await mediaImport.cancel()
-            await running.value
+        let running = mediaImportTask
+        if running != nil { imports.close() }
+        running?.cancel()
+        dictation.shutdown()
+        Task { [mediaImport, dictation] in
+            await dictation.waitForShutdown()
+            if let running {
+                await mediaImport.cancel()
+                await running.value
+            }
             completion()
         }
         return true

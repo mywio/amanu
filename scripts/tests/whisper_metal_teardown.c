@@ -5,16 +5,24 @@
 // device destructor, crashes with SIGABRT, and fails the test. Patched ggml
 // winds down the residency set and exits normally. There is no speech model
 // download, microphone access, or external service.
+#include "ggml.h"
 #include "ggml-backend.h"
 #include "ggml-metal.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
+static void report(enum ggml_log_level level, const char *text, void *context) {
+    (void)level;
+    (void)context;
+    fputs(text, stderr);
+}
+
 int main(int argc, char **argv) {
+    ggml_log_set(report, NULL);
     ggml_backend_t backend = ggml_backend_metal_init();
     if (!backend) {
-        fprintf(stderr, "SKIP: no Metal device on this CI runner\n");
+        fprintf(stderr, "FAIL: no Metal device on this CI runner\n");
         return 77;
     }
     ggml_backend_buffer_t buffer = ggml_backend_alloc_buffer(backend, 1024 * 1024);

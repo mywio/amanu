@@ -37,7 +37,14 @@ class MetalTeardownPatchTests(unittest.TestCase):
         clear = function.index("[rset removeAllAllocations]")
         release_collection = function.index("[rsets->data release]")
         self.assertLess(stop, wait)
-        self.assertLess(wait, end)
+        lock = function.index("[rsets->lock lock]")
+        commit = function.index("[rset commit]")
+        unlock = function.index("[rsets->lock unlock]")
+        self.assertLess(wait, lock)
+        self.assertLess(lock, end)
+        self.assertLess(clear, commit)
+        self.assertLess(commit, unlock)
+        self.assertLess(unlock, release_collection)
         self.assertLess(end, clear)
         self.assertLess(clear, release_collection)
 
@@ -69,6 +76,7 @@ class MetalTeardownPatchTests(unittest.TestCase):
         )
         # Otherwise an app could still silently avoid the affected Metal
         # code path while pretending the rebuilt native dependency is safe.
+        self.assertIn("await dictation.waitForShutdown()", app)
         self.assertIn("params.use_gpu = true", source)
         self.assertNotIn("WhisperMetalCompatibility.configureBeforeInitialization", source + app)
         self.assertNotIn('setenv("GGML_METAL_NO_RESIDENCY"', source + app)

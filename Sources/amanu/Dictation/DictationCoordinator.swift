@@ -96,7 +96,16 @@ final class DictationCoordinator {
         reloadSettings()
     }
 
+    func waitForShutdown() async {
+        shutdown()
+        await releaseTask?.value
+    }
+
     func shutdown() {
+        guard running else { return }
+        if !phase.isBusy { unloadModel() }
+        dismissTask?.cancel()
+        indicator?.hide()
         running = false
         warmupTask?.cancel()
         warmupTask = nil
@@ -164,12 +173,14 @@ final class DictationCoordinator {
         guard running, !phase.isBusy else { return }
         guard preferences.enabled else {
             setStatus(.failed, localised("Enable Dictation in Settings first.", "Сначала включите диктовку в настройках."))
+            dismissAfterResult()
             onOpenSettings?()
             return
         }
         guard isMeetingRecording?() != true else {
             setStatus(.failed, localised("Finish the meeting recording before dictating.",
                                         "Завершите запись встречи перед диктовкой."))
+            dismissAfterResult()
             return
         }
         preview?.hide()
@@ -245,9 +256,14 @@ final class DictationCoordinator {
         let destination = target
         setStatus(.processing, localised("Transcribing locally…", "Локальная расшифровка…"))
         guard epoch == request, phase == .processing else { return }
+        let previousRelease = releaseTask
+        let warmup = warmupTask
         task = Task { [weak self] in
             guard let self else { return }
             do {
+                await previousRelease?.value
+                await warmup?.value
+                try check(request)
                 let text = try await transcriber.transcribe(
                     samples: samples, model: settings.model, language: settings.language)
                 try check(request)
@@ -274,6 +290,8 @@ final class DictationCoordinator {
     }
 
     func cancel(showMessage: Bool = true) {
+        guard phase.isBusy else { return }
+        cancelShortcut?.unregister()
         epoch &+= 1
         task?.cancel()
         task = nil
@@ -337,11 +355,13 @@ final class DictationCoordinator {
             do {
                 if let previousRelease { await previousRelease.value }
                 try check(request)
+                await warmupTask?.value
+                try check(request)
                 try await transcriber.prepare(model: model)
                 try check(request)
                 setStatus(.completed, localised("Local model ready", "Локальная модель готова"))
                 task = nil
-                scheduleIdleRelease()
+                if preferences.modelIdleSeconds > 0 { scheduleIdleRelease() }
                 dismissAfterResult()
             } catch is CancellationError {
                 if epoch == request { cancel(showMessage: false) }
@@ -379,7 +399,7 @@ final class DictationCoordinator {
         }
         do {
             try shortcut?.register(preferences.shortcut)
-            try cancelShortcut?.register(preferences.cancelShortcut)
+            if phase.isBusy { try cancelShortcut?.register(preferences.cancelShortcut) }
         } catch {
             shortcut?.unregister()
             cancelShortcut?.unregister()
@@ -440,6 +460,16 @@ final class DictationCoordinator {
     }
 
     private func setStatus(_ phase: DictationPhase, _ message: String, showIndicator: Bool = true) {
+        if !phase.isBusy {
+            cancelShortcut?.unregister()
+        } else if !self.phase.isBusy && !recordingShortcut && preferences.enabled {
+            do { try cancelShortcut?.register(preferences.cancelShortcut) }
+            catch {
+                setStatus(.failed, error.localizedDescription)
+                dismissAfterResult()
+                return
+            }
+        }
         self.phase = phase
         self.message = message
         if showIndicator { present() }
@@ -510,7 +540,7 @@ final class DictationCoordinator {
                 try Task.checkCancellation()
                 try await transcriber.prepare(model: selected)
                 try Task.checkCancellation()
-                if running, !phase.isBusy, preferences.enabled, preferences.model == selected {
+                if running, !phase.isBusy, preferences.enabled, preferences.model == selected, preferences.modelIdleSeconds > 0 {
                     scheduleIdleRelease()
                 }
             } catch is CancellationError {

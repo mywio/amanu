@@ -93,7 +93,7 @@ internal sealed class DictationSpeechWorker : IDictationSpeechWorker
     public void Cancel()
     {
         try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-        catch (InvalidOperationException) { }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 
     public async ValueTask DisposeAsync()
@@ -110,6 +110,8 @@ internal sealed class DictationSpeechWorker : IDictationSpeechWorker
     {
         void ReplyWith(string text, string? error = null)
         {
+            // Native libraries may leave a partial diagnostic line on stdout.
+            Console.WriteLine();
             Console.WriteLine(Prefix + JsonSerializer.Serialize(new Reply(text, error)));
             Console.Out.Flush();
         }

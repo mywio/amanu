@@ -29,7 +29,7 @@ public static class MeetingParticipants
                     .Select(pair => pair.Value.Trim()).Where(name => name.Length > 0)
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             }
-            catch (FileNotFoundException) { return []; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return []; }
         }
     }
 

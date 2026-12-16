@@ -42,6 +42,12 @@ actor DictationTranscriber {
     }
 
     func prepare(model: DictationModel) async throws {
+        try Task.checkCancellation()
+        if cachedModel == model, let operation {
+            _ = try await operation.value
+            try Task.checkCancellation()
+            return
+        }
         _ = try await run(model: model, samples: nil, language: nil)
     }
 

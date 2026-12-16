@@ -22,6 +22,20 @@ struct DictationTranscriberTests {
         #expect(await backend.releases == 1)
     }
 
+    @Test("A late warm-up cannot invalidate foreground speech")
+    func warmupDuringDecode() async throws {
+        let backend = DictationFakeRecognizer(block: true)
+        let service = DictationTranscriber { _ in backend }
+        let request = Task { try await service.transcribe(samples: speech, model: .whisperTurbo, language: "auto") }
+        await backend.started.wait()
+        let warmup = Task { try await service.prepare(model: .whisperTurbo) }
+        await Task.yield()
+        await backend.finish("retained")
+        #expect(try await request.value == "retained")
+        try await warmup.value
+        await service.release()
+    }
+
     @Test("A cancelled decoder cannot deliver a late transcription")
     func cancellationDiscardsLateResult() async throws {
         let backend = DictationFakeRecognizer(block: true)

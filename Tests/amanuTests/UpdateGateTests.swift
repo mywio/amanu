@@ -46,10 +46,14 @@ struct UpdateGateTests {
 
     @Test("Held installs run once, not once per recording that ends afterwards")
     func aPostponedInstallIsNotRunTwice() {
-        let gate = UpdateGate(isRecording: { true })
+        var busy = true
+        let gate = UpdateGate(isRecording: { busy })
         var installed = 0
         _ = gate.postponeInstallIfRecording { installed += 1 }
 
+        gate.recordingDidFinish()
+        #expect(installed == 0)
+        busy = false
         gate.recordingDidFinish()
         gate.recordingDidFinish()
         #expect(installed == 1)

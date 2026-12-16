@@ -127,7 +127,7 @@ final class MeetingParticipantsView: NSView, NSTableViewDataSource, NSTableViewD
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let label = NSTextField(labelWithString: names[row])
-        label.identifier = .init("meeting-words")
+        label.identifier = .init("meeting-participants")
         return label
     }
 

@@ -12,6 +12,7 @@ dependencies = [
   "numpy>=1.24,<3",
   "scipy>=1.10,<2",
   "sounddevice>=0.5,<0.6",
+  "ctranslate2>=4,<5",
   "faster-whisper>=1.1,<2",
   "python-xlib>=0.33,<0.34",
 ]

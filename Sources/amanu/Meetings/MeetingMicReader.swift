@@ -18,12 +18,12 @@ struct MeetingMicTarget: Equatable, Sendable {
         let client = link.flatMap(URL.init(string:)).flatMap(MeetingClient.web)
         let native = ["com.microsoft.teams", "com.microsoft.teams2", "com.tinyspeck.slackmacgap"]
         let browsers = MicActivityMonitor.browserBundles.filter { !$0.hasSuffix(".helper") && $0 != "com.apple.WebKit.GPU" }
-        let known = native + browsers
+        let known = client == nil ? native : native + browsers
         var ids = Set(known.filter { id in
             families.contains { $0 == id || $0.hasPrefix(id + ".") }
         })
         if ids.contains("com.microsoft.teams") { ids.insert("com.microsoft.teams2") }
-        if families.contains("com.apple.WebKit.GPU") { ids.insert("com.apple.Safari") }
+        if client != nil, families.contains("com.apple.WebKit.GPU") { ids.insert("com.apple.Safari") }
         if ids.isEmpty, families.isEmpty, let client {
             ids = Set(browsers + native.filter { MeetingClient.native($0) == client })
         }
@@ -70,7 +70,6 @@ actor MeetingMicReader {
     private var cached: Controls?
     private var cachedApps: Set<MeetingMicTarget.App> = []
     private var windowRoots: [AXUIElement] = []
-    private var refreshAt: TimeInterval = 0
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func read(apps: Set<MeetingMicTarget.App>, link: MeetingClient?) -> Reading {
@@ -80,10 +79,10 @@ actor MeetingMicReader {
         for app in apps.sorted(by: { $0.pid < $1.pid }) {
             let element = AXUIElementCreateApplication(app.pid)
             AXUIElementSetMessagingTimeout(element, 0.08)
-            if app.native != nil, accessibilityRequested.insert(app.pid).inserted {
+            if accessibilityRequested.insert(app.pid).inserted {
                 // Electron clients may expose only the window shell until an
                 // assistive client requests their accessibility tree.
-                AXUIElementSetAttributeValue(element, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+                AXUIElementSetAttributeValue(element, (app.native == nil ? "AXEnhancedUserInterface" : "AXManualAccessibility") as CFString, kCFBooleanTrue)
             }
             guard let windows = attribute(element, kAXWindowsAttribute) as? [AXUIElement] else {
                 cached = nil
@@ -92,14 +91,14 @@ actor MeetingMicReader {
             roots += windows.map { ($0, app.native) }
         }
         let windows = roots.map { $0.0 }
-        if let cached, cachedApps == apps, now < refreshAt,
+        if let cached, cachedApps == apps,
            windows.count == windowRoots.count,
            zip(windows, windowRoots).allSatisfy({ CFEqual($0.0, $0.1) }),
            let reading = verify(cached) { return reading }
         cached = nil
         var found: [Controls] = []
         var budget = 2200
-        let deadline = now + 1.5
+        let deadline = now + MeetingMicGate.freshness * 0.7
         for (window, native) in roots {
             guard discover(window, native: native, link: link, budget: &budget,
                            deadline: deadline, found: &found) else { return unknown }
@@ -108,7 +107,6 @@ actor MeetingMicReader {
         cached = controls
         cachedApps = apps
         windowRoots = windows
-        refreshAt = now + 5
         return reading
     }
 
@@ -135,12 +133,11 @@ actor MeetingMicReader {
         var queue: [(AXUIElement, Int?)] = [(root, scopes.isEmpty ? nil : 0)]
         var index = 0
         while index < queue.count {
-            guard budget > 0, now < deadline else { return false }
-            budget -= 1
+            guard now < deadline else { return false }
             let (node, inheritedScope) = queue[index]
             var scope = inheritedScope
             index += 1
-            guard let role = attribute(node, kAXRoleAttribute) as? String else { return false }
+            guard let role = attribute(node, kAXRoleAttribute) as? String else { continue }
             if native == nil, role == "AXWebArea" {
                 guard let url = documentURL(node), let client = MeetingClient.web(url),
                       link == nil || client == link else { continue }
@@ -158,7 +155,8 @@ actor MeetingMicReader {
             if ["AXStaticText", "AXTextArea", "AXTextField", "AXList", "AXTable", "AXOutline",
                 "AXImage", "AXLink", "AXMenu", "AXMenuBar"].contains(role) { continue }
             if let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] {
-                guard queue.count - index + children.count <= budget else { return false }
+                guard budget > 0, children.count <= 16_384 - (queue.count - index) else { return false }
+                budget -= 1
                 queue += children.map { ($0, scope) }
             }
         }

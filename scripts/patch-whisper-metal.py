@@ -50,14 +50,18 @@ NEW = """void ggml_metal_rsets_free(ggml_metal_rsets_t rsets) {
     // down residency, leaving ownership untouched. Do NOT release each rset.
 #if defined(GGML_METAL_HAS_RESIDENCY_SETS)
     if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *)) {
+        [rsets->lock lock];
         if ([rsets->data count] != 0) {
-            GGML_LOG_DEBUG("%s: %ld residency set(s) still registered at teardown; winding down\\n",
+            GGML_LOG_INFO("%s: %ld residency set(s) still registered at teardown; winding down\\n",
                            __func__, (long) [rsets->data count]);
             for (id rset in rsets->data) {
                 [rset endResidency];
                 [rset removeAllAllocations];
+                [rset commit];
             }
+            [rsets->data removeAllObjects];
         }
+        [rsets->lock unlock];
     }
 #endif
 

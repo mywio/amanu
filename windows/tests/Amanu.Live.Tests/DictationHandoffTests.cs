@@ -13,6 +13,19 @@ namespace Amanu.Live.Tests;
 public sealed class DictationHandoffTests
 {
     [Fact]
+    public Task Immediate_hold_release_cancels_before_capture() => OnDispatcher(async () =>
+    {
+        await using var fixture = new Fixture();
+        var operation = fixture.Controller.ToggleAsync();
+        Assert.True(fixture.Controller.IsBusy);
+        Assert.Equal(DictationPhase.Preparing, fixture.Controller.Phase);
+        fixture.Controller.Cancel();
+        await operation;
+        Assert.False(fixture.Capture.Starting.Task.IsCompleted);
+        Assert.False(fixture.Controller.IsBusy);
+    });
+
+    [Fact]
     public Task Meeting_waits_for_microphone_release_but_not_dictation_inference() => OnDispatcher(async () =>
     {
         await using var fixture = new Fixture();
@@ -278,7 +291,7 @@ public sealed class DictationHandoffTests
                 EnsureModel = async (_, token) => { Preparing.TrySetResult(); if (HoldPreparation) await Prepare.Task.WaitAsync(token); },
                 CreateCapture = _ => { CaptureCreations++; return Capture; },
                 CreateWorker = (_, _) => { WorkerCreations++; return Task.FromResult<IDictationSpeechWorker>(Worker); },
-                CaptureTarget = () => null,
+                CaptureTarget = _ => Task.FromResult<DictationTextTarget?>(null),
                 PlayCue = async (sound, _, token) =>
                 {
                     Cues.Add(sound);

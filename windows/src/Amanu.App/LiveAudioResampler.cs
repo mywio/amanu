@@ -52,7 +52,11 @@ public sealed class LiveAudioResampler
             input[frame] = float.IsFinite(sum) ? Math.Clamp(sum / format.Channels, -1, 1) : 0;
         }
         var output = new float[(int)Math.Ceiling(frames * 16000.0 / format.SampleRate) + 256];
-        var produced = resampler.ResampleOut(output, frames, output.Length, 1);
-        return output[..produced];
+        try
+        {
+            var produced = resampler.ResampleOut(output, frames, output.Length, 1);
+            return output[..produced];
+        }
+        finally { Array.Clear(output); }
     }
 }

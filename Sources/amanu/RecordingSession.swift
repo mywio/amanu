@@ -857,7 +857,7 @@ final class RecordingSession {
     private func followCallApp(now: Date) {
         let settings = Config.autoRecord()
         let holders = MicActivityMonitor.check(callApps: settings.callApps, ignoring: settings.ignoreApps)
-        if !holders.families.isEmpty,
+        if trigger != .manual, !holders.families.isEmpty,
            let target = MeetingMicTarget(families: holders.families, link: context.link),
            target != micTarget {
             muteTask?.cancel()

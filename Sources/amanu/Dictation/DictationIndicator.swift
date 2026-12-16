@@ -194,6 +194,8 @@ final class DictationIndicator: NSObject {
             || self.settings.indicatorPosition != settings.indicatorPosition
             || self.settings.indicatorScale != settings.indicatorScale
             || self.settings.indicatorMargin != settings.indicatorMargin
+        let updateClockOnly = panel.isVisible && phase == .listening && !stopButton.isHidden
+            && self.settings == settings && title.stringValue == message
         if !panel.isVisible { selectedDisplay = nil }
         self.settings = settings
         title.stringValue = message
@@ -203,6 +205,7 @@ final class DictationIndicator: NSObject {
         clock.isHidden = !settings.showTimer || phase != .listening
         meter.isHidden = !settings.showLevelMeter || phase != .listening
         meter.doubleValue = min(1, max(0, level))
+        if updateClockOnly { return }
         stopButton.isHidden = phase != .listening
         let showsProgress = phase == .preparing || phase == .processing
         spinner.isHidden = !showsProgress
@@ -236,10 +239,13 @@ final class DictationIndicator: NSObject {
         spinner.controlSize = scale >= 1.5 ? .regular : .small
         panel.contentView?.layer?.cornerRadius = 18 * scale
         if shouldPosition { reposition() }
-        panel.orderFrontRegardless()
+        if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
-    func hide() { panel.orderOut(nil) }
+    func hide() {
+        spinner.stopAnimation(nil)
+        panel.orderOut(nil)
+    }
     var isVisible: Bool { panel.isVisible }
 
     private func reposition() {

@@ -9,7 +9,6 @@ from pathlib import Path
 import socket
 import stat
 import struct
-import tempfile
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer
@@ -21,15 +20,18 @@ MAX_MESSAGE = 1024
 
 def socket_path() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    directory = (Path(runtime) / "amanu-dictation") if runtime else Path(tempfile.gettempdir()) / f"amanu-dictation-{os.getuid()}"
-    session = "|".join(os.environ.get(name, "") for name in ("XDG_RUNTIME_DIR", "XDG_SESSION_ID", "WAYLAND_DISPLAY", "DISPLAY"))
+    directory = Path(runtime) / "amanu-dictation" if runtime else Path.home() / ".amanu-ipc"
+    wayland = os.environ.get("WAYLAND_DISPLAY")
+    session = f"wayland:{wayland}" if wayland else "x11:" + os.environ.get("DISPLAY", "")
     digest = hashlib.sha256(session.encode()).hexdigest()[:16]
     filename = f"control-{digest}.sock"
     # Linux sockaddr_un has a short pathname limit. A long custom runtime
     # directory still gets an owned, private filesystem socket, never an
     # abstract socket whose permissions would be ignored.
     if len(os.fsencode(directory / filename)) >= 100:
-        directory = Path("/tmp") / f"amanu-dictation-{os.getuid()}"
+        directory = Path.home() / ".amanu-ipc"
+        if len(os.fsencode(directory / filename)) >= 100:
+            raise OSError("Set XDG_RUNTIME_DIR to a shorter private directory for dictation.")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
@@ -58,8 +60,8 @@ def send_command(action: str, *, path: Path | None = None, timeout: float = 1.0)
             if error.errno in (errno.ENOENT, errno.ECONNREFUSED):
                 return False
             raise
-        credentials = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-        _, user, _ = struct.unpack("3i", credentials)
+        credentials = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+        _, user, _ = struct.unpack("iII", credentials)
         if user != os.getuid():
             raise PermissionError("The dictation process belongs to another user.")
         client.sendall(json.dumps({"action": action}).encode() + b"\n")
@@ -108,8 +110,8 @@ class CommandServer(QObject):
             try:
                 duplicate = socket.fromfd(client.socketDescriptor(), socket.AF_UNIX, socket.SOCK_STREAM)
                 try:
-                    credentials = duplicate.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-                    _, user, _ = struct.unpack("3i", credentials)
+                    credentials = duplicate.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+                    _, user, _ = struct.unpack("iII", credentials)
                 finally:
                     duplicate.close()
                 if user != os.getuid():

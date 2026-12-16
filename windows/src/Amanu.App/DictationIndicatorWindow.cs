@@ -61,8 +61,10 @@ internal sealed class DictationIndicatorWindow : Window
         header.MouseLeftButtonDown += (_, args) =>
         {
             GetCursorPos(out var cursor); GetWindowRect(handle, out original); dragStart = cursor;
-            header.CaptureMouse(); args.Handled = true;
+            if (!header.CaptureMouse()) dragStart = null;
+            args.Handled = true;
         };
+        header.LostMouseCapture += (_, _) => dragStart = null;
         header.MouseMove += (_, args) =>
         {
             if (dragStart is not { } start || args.LeftButton != MouseButtonState.Pressed) return;
@@ -111,8 +113,12 @@ internal sealed class DictationIndicatorWindow : Window
             light.Fill = isListening ? Brushes.OrangeRed : Brushes.DeepSkyBlue;
         }
         Opacity = value.IndicatorOpacity;
-        panel.LayoutTransform = new ScaleTransform(value.IndicatorScale, value.IndicatorScale);
-        Width = 360 * value.IndicatorScale; Height = 116 * value.IndicatorScale;
+        if (panel.LayoutTransform is not ScaleTransform scale || scale.ScaleX != value.IndicatorScale)
+        {
+            panel.LayoutTransform = new ScaleTransform(value.IndicatorScale, value.IndicatorScale);
+            Width = 360 * value.IndicatorScale;
+            Height = 116 * value.IndicatorScale;
+        }
         if (!IsVisible) Show();
         if (relocate) Reposition();
     }
@@ -126,7 +132,8 @@ internal sealed class DictationIndicatorWindow : Window
         var monitor = MonitorFromPoint(new NativePoint { X = area.Left, Y = area.Top }, 2);
         GetDpiForMonitor(monitor, 0, out var dpi, out _);
         if (dpi == 0) dpi = 96;
-        var width = (int)Math.Ceiling(Width * dpi / 96); var height = (int)Math.Ceiling(Height * dpi / 96);
+        var width = (int)Math.Ceiling(360 * settings.IndicatorScale * dpi / 96);
+        var height = (int)Math.Ceiling(116 * settings.IndicatorScale * dpi / 96);
         var placement = DictationPlacement.Within(area.Left, area.Top, area.Width, area.Height, width, height,
             settings with { IndicatorMargin = settings.IndicatorMargin * dpi / 96 });
         SetWindowPos(handle, new IntPtr(-1), (int)placement.X, (int)placement.Y, width, height, 0x0010);
@@ -135,7 +142,7 @@ internal sealed class DictationIndicatorWindow : Window
     private IntPtr OnMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (message == 0x0021) { handled = true; return new IntPtr(3); } // MA_NOACTIVATE
-        if (message == 0x007E) Dispatcher.BeginInvoke(Reposition);
+        if (message is 0x007E or 0x02E0) Dispatcher.BeginInvoke(Reposition);
         return IntPtr.Zero;
     }
 

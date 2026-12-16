@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import Foundation
 
@@ -30,6 +31,8 @@ final class DictationShortcut {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
 
+    private var releaseWatch: Task<Void, Never>?
+    private var keyCode: CGKeyCode = 0
     private var registrationID: UInt32?
     private var state = DictationShortcutState()
     private static var nextID: UInt32 = 1
@@ -80,10 +83,12 @@ final class DictationShortcut {
         }
 
         Self.registrations[id] = Registration(owner: self, hotKey: hotKey)
+        keyCode = CGKeyCode(shortcut.keyCode)
         registrationID = id
     }
 
     func unregister() {
+        releaseWatch?.cancel()
         let wasPressed = state.isPressed
         if let id = registrationID { Self.removeRegistration(id) }
         registrationID = nil
@@ -109,8 +114,21 @@ final class DictationShortcut {
         }
         guard owner.state.receive(edge) else { return }
         switch edge {
-        case .press: owner.onPress?()
-        case .release: owner.onRelease?()
+        case .press:
+            owner.releaseWatch = Task { [weak owner] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    guard let owner, owner.registrationID == id, owner.state.isPressed else { return }
+                    if !CGEventSource.keyState(.combinedSessionState, key: owner.keyCode) {
+                        receive(id: id, kind: UInt32(kEventHotKeyReleased))
+                        return
+                    }
+                }
+            }
+            owner.onPress?()
+        case .release:
+            owner.releaseWatch?.cancel()
+            owner.onRelease?()
         }
     }
 

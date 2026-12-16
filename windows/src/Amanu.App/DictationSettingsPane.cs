@@ -65,6 +65,9 @@ internal sealed class DictationSettingsPane
         shortcut.Click += (_, _) => BeginShortcut(shortcut);
         cancelShortcut.Click += (_, _) => BeginShortcut(cancelShortcut);
         View.PreviewKeyDown += CaptureKey;
+        shortcut.LostKeyboardFocus += (_, _) => { if (recordingShortcut == shortcut) EndShortcut(); };
+        cancelShortcut.LostKeyboardFocus += (_, _) => { if (recordingShortcut == cancelShortcut) EndShortcut(); };
+        View.Unloaded += (_, _) => EndShortcut();
         View.PreviewMouseDown += (_, args) =>
         {
             if (recordingShortcut is not null && !recordingShortcut.IsMouseOver) EndShortcut();
@@ -176,7 +179,8 @@ internal sealed class DictationSettingsPane
     private void BeginShortcut(Button button)
     {
         EndShortcut(); controller.CaptureShortcut(true); recordingShortcut = button;
-        button.Content = "Press shortcut…"; button.Focus();
+        button.Content = "Press shortcut…";
+        if (!button.Focus()) EndShortcut();
     }
 
     private void CaptureKey(object sender, KeyEventArgs args)
