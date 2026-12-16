@@ -25,11 +25,13 @@ in b5130 or b5907.
 
 1. Stops the residency-set keep-alive worker.
 2. Waits for that worker to finish.
-3. Calls `endResidency` and `removeAllAllocations` for orphaned registered
-   sets, with availability guards.
-4. Does **not** release residency sets themselves, because their owner is
-   the original Metal buffer.
-5. Releases the device-owned collection and lock and returns normally.
+3. Takes the collection lock used by additions and removals. While the
+   collection retains each set, it calls `endResidency`, `removeAllAllocations`
+   and `commit` on supported systems.
+4. Removes the collection's references. Each buffer owns its own reference.
+5. Unlocks and releases the collection and lock. The host must drain outstanding
+   work before the device destructor runs. Amanu waits for dictation model
+   release through AppKit's deferred termination callback.
 
 Unknown upstream changes cause the backport to fail, rather than bypass the
 assertion without the corrective cleanup.
@@ -53,25 +55,23 @@ compiles a standalone process against the **new** framework. It runs with
 - An intentionally leaked Metal buffer can remain registered during process
   exit without the old fatal assertion.
 
-It returns a clearly identified skip when the hosted Mac does not offer Metal
-GPU acceleration. **A skip is not a pass:** repeat on an Apple Silicon Mac with
-Metal available. Do not fake this test by setting the old workaround.
+The native check requires macOS 15 or later on Apple Silicon with a
+Metal device. It fails if residency is unavailable, the clean case leaves a
+set registered, or the leaked case fails to report a nonzero set count.
+The helper also accepts a path to a bundled `whisper.framework`. It copies
+the framework to a temporary directory before signing the test copy.
 
-The GitHub Actions workflow builds and tests the patched framework from
-pinned source with read-only permissions. The corrected binary was published
-once as the immutable review prerelease
-[`whisper-b5130-metal-teardown-p1`](https://github.com/mywio/amanu/releases/tag/whisper-b5130-metal-teardown-p1).
-`Package.swift` now pins that exact binary and its SHA-256
-`ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8`.
+The source workflow builds a **p2 candidate** with the locked cleanup above.
+It removes the stale upstream macOS debug symbols and sets the minimum
+macOS version to 14.2. The workflow has read-only repository permissions.
+The signed-app workflow tests the framework extracted from the app.
 
-The Mac dictation workflow downloads and verifies the exact published
-archive, then exercises clean and deliberately leaked Metal buffer shutdown
-with residency sets enabled. Neither the GUI nor Whisper runtime forces
-`GGML_METAL_NO_RESIDENCY` anymore. This ensures the test actually
-covers the patched cleanup code rather than the previous workaround.
-
-Native Mac/Windows/Linux CI, plus end-user Apple Silicon quit verification,
-are the remaining acceptance gates before this feature branch merges.
+The current app dependency is the immutable
+[p1 review release](https://github.com/mywio/amanu/releases/tag/whisper-b5130-metal-teardown-p1)
+with SHA-256 `ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8`.
+After validating and publishing p2, update the URL and checksum in
+`Package.swift` and its pin regression test together. Re-run the signed-app
+workflow against that revision.
 
 ## Validation on an Apple Silicon Mac
 

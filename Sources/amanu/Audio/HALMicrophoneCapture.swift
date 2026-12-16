@@ -257,7 +257,7 @@ final class HALMicrophoneCapture: @unchecked Sendable {
         return format
     }
 
-    private static func usablePCM(
+    static func usablePCM(
         _ asbd: inout AudioStreamBasicDescription
     ) -> AVAudioFormat? {
         guard asbd.mFormatID == kAudioFormatLinearPCM,

@@ -5,6 +5,18 @@ import Testing
 @testable import amanu
 
 struct HALMicrophoneCaptureTests {
+    @Test("HAL accepts multichannel interfaces with discrete inputs", arguments: [UInt32(4), 16])
+    func discreteInputs(channels: UInt32) throws {
+        var description = AudioStreamBasicDescription(
+            mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+            mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0)
+        let format = try #require(HALMicrophoneCapture.usablePCM(&description))
+        #expect(format.channelCount == channels)
+        #expect(format.channelLayout?.channelCount == channels)
+    }
+
     @Test("Non-default microphones use HAL without changing the macOS default")
     func selectsNativePath() {
         #expect(HALMicrophoneCapture.shouldUseHAL(selected: 42, systemDefault: 7))
