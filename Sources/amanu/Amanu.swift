@@ -265,7 +265,7 @@ final class AppController {
     /// available at all.
     private lazy var updates = AppUpdates(
         gate: UpdateGate(isRecording: { [weak self] in
-            self?.isRecording == true || self?.dictation.isBusy == true
+            self?.startingMeeting == true || self?.isRecording == true || self?.dictation.isBusy == true
         })
     )
     private let transcription = TranscriptionCoordinator()
@@ -282,6 +282,7 @@ final class AppController {
     /// four things need this one fact about it (the settings form, the setup
     /// form, the update gate, and the quit alert) and none of them need the
     /// session.
+    private var startingMeeting = false
     var isRecording: Bool { session != nil }
     /// How long the current recording has been running, or nil when there is
     /// none. Both facts in one answer, because whoever is about to be
@@ -788,6 +789,12 @@ final class AppController {
     @discardableResult
     private func startSession(trigger: RecordingSession.Trigger, context: MeetingContext) -> Bool {
         guard session == nil else { return true }
+        guard !startingMeeting else { return false }
+        startingMeeting = true
+        defer {
+            startingMeeting = false
+            if session == nil { updates.recordingDidFinish() }
+        }
         dictation.meetingWillStart()
         // A preview is advisory. Never let its HAL IOProcs compete with the
         // microphone and system taps that must capture the actual meeting.

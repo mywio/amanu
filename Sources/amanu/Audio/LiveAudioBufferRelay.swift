@@ -30,7 +30,10 @@ final class LiveAudioBufferRelay: @unchecked Sendable {
     }
 
     func install(_ sink: Sink?) {
-        state.withLock { $0.generation &+= 1; $0.sink = sink }
+        state.withLock {
+            $0.generation &+= 1
+            $0.sink = sink
+        }
     }
 
     /// Returns false when forwarding is disabled or the buffer cannot be

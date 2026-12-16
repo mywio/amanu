@@ -158,6 +158,28 @@ struct RecordingSessionTests {
         expectMute(microphone: false, output: false)
     }
 
+    @Test("An open manual mute ends with its recording and only filters its own track")
+    func manualMuteMetadata() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mic = FakeMicRecorder()
+        let session = try RecordingSession(root: root, mic: mic, system: FakeSystemRecorder())
+        try session.start()
+        session.setMuted(true, for: .system)
+        #expect(session.stop())
+        let rows = try #require(meta(in: session.dir)["track_mute_intervals"] as? [[String: Any]])
+        #expect(rows.first?["track"] as? String == "system")
+        #expect(rows.first?["end_ms"] as? Int != nil)
+        let url = session.dir.appendingPathComponent("meta.json")
+        var saved = try meta(in: session.dir)
+        saved["track_mute_intervals"] = [["track": "system", "start_ms": 100, "end_ms": 300]]
+        try JSONSerialization.data(withJSONObject: saved).write(to: url)
+        let metadata = try SessionMeta.read(from: session.dir)
+        #expect(metadata.manuallyMuted(speaker: "them 2", start: 100, end: 300))
+        #expect(!metadata.manuallyMuted(speaker: "me", start: 100, end: 300))
+        #expect(!metadata.manuallyMuted(speaker: "them", start: 90, end: 150))
+    }
+
     // MARK: - stop
 
     @Test("A clean stop writes meta.json and only then drops the manifest")

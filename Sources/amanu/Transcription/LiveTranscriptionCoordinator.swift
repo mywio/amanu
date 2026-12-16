@@ -182,7 +182,13 @@ actor LiveTranscriptionCoordinator {
             case .enqueued:
                 break
             case .dropped:
-                Task { await self?.pipelineOverloaded(epoch: epoch) }
+                // An occasional audio drop is tolerable, a lost boundary would
+                // join speech across a mute. Stop preview if it cannot be queued.
+                if buffer == nil {
+                    Task { await self?.fail("Live transcript queue full during mute", epoch: epoch) }
+                } else {
+                    Task { await self?.pipelineOverloaded(epoch: epoch) }
+                }
             case .terminated:
                 break
             @unknown default:

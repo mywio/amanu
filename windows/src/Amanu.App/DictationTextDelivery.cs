@@ -17,9 +17,10 @@ internal sealed class DictationTextTarget
     private static bool ExternalWindow(IntPtr handle) =>
         handle != IntPtr.Zero && GetWindowThreadProcessId(handle, out var pid) != 0 && pid != Environment.ProcessId;
 
-    public static async Task<DictationTextTarget?> CaptureAsync(CancellationToken token)
+    public static IntPtr ForegroundWindow() => GetForegroundWindow();
+
+    public static async Task<DictationTextTarget?> CaptureAsync(IntPtr foreground, CancellationToken token)
     {
-        var foreground = GetForegroundWindow();
         if (!ExternalWindow(foreground)) return null;
         try
         {

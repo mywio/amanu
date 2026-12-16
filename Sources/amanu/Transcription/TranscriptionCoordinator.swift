@@ -423,8 +423,10 @@ actor TranscriptionCoordinator {
             merged.sort { $0.start_ms < $1.start_ms }
         }
 
-        // Some recognizers emit text over digital silence. Only the known
-        // near-end channel can be discarded; mixed speakers have no such identity.
+        // Only discard segments wholly inside a silent interval on a known channel.
+        if !meta.trackMutes.isEmpty, engine.input != .mixed {
+            merged.removeAll { meta.manuallyMuted(speaker: $0.speaker, start: $0.start_ms, end: $0.end_ms) }
+        }
         if let muteIntervals, !muteIntervals.isEmpty, engine.input != .mixed {
             merged.removeAll { segment in
                 (segment.speaker == "me" || segment.speaker.hasPrefix("me ")) &&

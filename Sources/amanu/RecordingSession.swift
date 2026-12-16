@@ -193,7 +193,13 @@ final class RecordingSession {
             abandonFolder()
             throw StartFailure.microphone(error)
         }
-        if let micTarget { followMeetingMic(micTarget) }
+        if let micTarget {
+            followMeetingMic(micTarget)
+        } else if let browser = MeetingMicTarget(families: tapFamilies, link: nil, probeBrowser: true) {
+            // An unlinked browser may be a supported call or any other web app.
+            // Start gating only after discovering a matching live call.
+            followMeetingMic(browser)
+        }
         Analytics.track(.recordingStarted, [.trigger: .text(trigger.rawValue)])
         let watchdog = Timer(timeInterval: Self.watchdogInterval, repeats: true) { [weak self] _ in
             // Same idiom as AppController's elapsed-time ticker: the timer
@@ -219,6 +225,14 @@ final class RecordingSession {
                 let state: MeetingMicState = now - reading.sampledAt <= MeetingMicGate.freshness
                     ? reading.state : .unverified
                 let date = Date()
+                if self.micTarget == nil {
+                    guard state != .unverified else {
+                        try? await Task.sleep(for: .seconds(1))
+                        continue
+                    }
+                    self.micTarget = target
+                    self.mic.meetingMicGate = MeetingMicGate()
+                }
                 var missedReading = false
                 if self.meetingMicState == .unmuted, let previous, now - previous.uptime > MeetingMicGate.freshness {
                     missedReading = self.noteMeetingMic(.unverified, at: previous.date)
@@ -314,6 +328,7 @@ final class RecordingSession {
         if pausedFor > 0 { meta["paused_seconds"] = Int(pausedFor) }
         if !trackEverStalled.isEmpty { meta["stalled_tracks"] = trackEverStalled.sorted() }
         if meetingMicState != nil { meta["meeting_mic_intervals"] = muteIntervals(ended: ended) }
+        if !trackIntervals.isEmpty { meta["track_mute_intervals"] = trackMuteRows(ended: ended) }
         meta["mic_capture"] = mic.capture.meta
         // Every route change the mic track survived: headphones connecting,
         // AirPods leaving an ear, a call app taking the device. Each one is a
@@ -371,17 +386,37 @@ final class RecordingSession {
     // MARK: - track mute and pause
 
     private(set) var isPaused = false
-    enum Track: Hashable { case mic, system }
+    enum Track: String, Hashable { case mic, system }
+    private var trackIntervals: [(track: Track, start: Date, end: Date?)] = []
+
+    private func trackMuteRows(ended: Date?) -> [[String: Any]] {
+        let origin = meetingMicOrigin
+        func milliseconds(_ date: Date) -> Int {
+            max(0, Int((date.timeIntervalSince(origin) * 1000).rounded()))
+        }
+        return trackIntervals.map { interval in
+            let start = milliseconds(interval.start)
+            var row: [String: Any] = ["track": interval.track.rawValue, "start_ms": start]
+            if let end = interval.end ?? ended { row["end_ms"] = max(start, milliseconds(end)) }
+            return row
+        }
+    }
+
     private(set) var mutedTracks: Set<Track> = []
 
     func setMuted(_ muted: Bool, for track: Track) {
         guard mutedTracks.contains(track) != muted else { return }
         if muted {
+            trackIntervals.append((track, Date(), nil))
             mutedTracks.insert(track)
         } else {
+            if let index = trackIntervals.lastIndex(where: { $0.track == track && $0.end == nil }) {
+                trackIntervals[index].end = Date()
+            }
             mutedTracks.remove(track)
         }
         applyTrackMutes()
+        writeManifest()
     }
 
     private func applyTrackMutes() {
@@ -580,14 +615,15 @@ final class RecordingSession {
                 "recovered": true,
             ]
             if let title = manifest["title"] as? String { meta["title"] = title }
-            if var intervals = manifest["meeting_mic_intervals"] as? [[String: Any]] {
-                if let last = intervals.indices.last, intervals[last]["end_ms"] == nil {
+            for key in ["meeting_mic_intervals", "track_mute_intervals"] {
+                guard var intervals = manifest[key] as? [[String: Any]] else { continue }
+                for last in intervals.indices where intervals[last]["end_ms"] == nil {
                     let origin = (manifest["meeting_mic_origin"] as? Double)
                         .map { Date(timeIntervalSince1970: $0) } ?? started ?? ended
                     let duration = Int((ended.timeIntervalSince(origin) * 1000).rounded())
                     intervals[last]["end_ms"] = max(intervals[last]["start_ms"] as? Int ?? 0, duration)
                 }
-                meta["meeting_mic_intervals"] = intervals
+                meta[key] = intervals
             }
             if let app = manifest["app"] as? String { meta["app"] = app }
             if let calendar = manifest["calendar"] as? [String: Any] {
@@ -687,6 +723,10 @@ final class RecordingSession {
         if let title { manifest["title"] = title }
         if meetingMicState != nil {
             manifest["meeting_mic_intervals"] = muteIntervals(ended: nil)
+            manifest["meeting_mic_origin"] = meetingMicOrigin.timeIntervalSince1970
+        }
+        if !trackIntervals.isEmpty {
+            manifest["track_mute_intervals"] = trackMuteRows(ended: nil)
             manifest["meeting_mic_origin"] = meetingMicOrigin.timeIntervalSince1970
         }
         manifest.merge(context.metaFields) { current, _ in current }

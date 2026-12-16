@@ -106,3 +106,47 @@ def test_cues_are_finite_faded_memory_arrays():
     assert np.isfinite(audio).all() and len(audio) == 5760
     assert audio[0] == 0 and abs(audio[-1]) < .0001
     assert cue_samples("none", 1)[0].size == 0
+
+
+def test_stereo_only_input_refreshes_and_downmixes(monkeypatch):
+    import sounddevice as sd
+    from amanu_dictation.settings import Settings
+
+    events = []
+    monkeypatch.setattr(sd, "stop", lambda: None)
+    monkeypatch.setattr(sd, "_terminate", lambda: events.append("terminate"))
+    monkeypatch.setattr(sd, "_initialize", lambda: events.append("initialize"))
+    monkeypatch.setattr(sd, "query_hostapis", lambda: [{"name": "ALSA"}])
+    monkeypatch.setattr(sd, "query_devices", lambda: [
+        dict(max_input_channels=2, name="Interface", hostapi=0, default_samplerate=48000)
+    ])
+
+    def check(*, channels, samplerate, **kwargs):
+        if channels != 2 or samplerate != 48000:
+            raise sd.PortAudioError("unsupported format")
+
+    class Stream:
+        active = True
+
+        def __init__(self, *, callback, channels, **kwargs):
+            assert channels == 2
+            self.callback = callback
+
+        def start(self):
+            status = sd.CallbackFlags()
+            self.callback(np.array([[0.2, 0.6]], dtype=np.float32), 1, None, status)
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(sd, "check_input_settings", check)
+    monkeypatch.setattr(sd, "InputStream", Stream)
+    capture = AudioCapture()
+    capture.start(Settings(microphone="ALSA / Interface #1"))
+    samples, rate = capture.stop()
+    assert events == ["terminate", "initialize"]
+    assert rate == 48000
+    np.testing.assert_allclose(samples, [0.4])

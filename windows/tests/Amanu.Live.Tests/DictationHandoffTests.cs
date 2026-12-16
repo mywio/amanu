@@ -291,7 +291,7 @@ public sealed class DictationHandoffTests
                 EnsureModel = async (_, token) => { Preparing.TrySetResult(); if (HoldPreparation) await Prepare.Task.WaitAsync(token); },
                 CreateCapture = _ => { CaptureCreations++; return Capture; },
                 CreateWorker = (_, _) => { WorkerCreations++; return Task.FromResult<IDictationSpeechWorker>(Worker); },
-                CaptureTarget = _ => Task.FromResult<DictationTextTarget?>(null),
+                CaptureTarget = (_, _) => Task.FromResult<DictationTextTarget?>(null),
                 PlayCue = async (sound, _, token) =>
                 {
                     Cues.Add(sound);

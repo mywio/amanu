@@ -152,13 +152,14 @@ internal sealed class DictationController : IAsyncDisposable
         // Publish both the reservation and the hold-release state before any callback.
         Phase = DictationPhase.Preparing;
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var current = operation = RunAsync(prepareOnly, start.Task, cancellation.Token);
+        var foreground = DictationTextTarget.ForegroundWindow();
+        var current = operation = RunAsync(prepareOnly, start.Task, foreground, cancellation.Token);
         start.SetResult();
         Changed?.Invoke(this, EventArgs.Empty);
         return current;
     }
 
-    private async Task RunAsync(bool prepareOnly, Task start, CancellationToken token)
+    private async Task RunAsync(bool prepareOnly, Task start, IntPtr foreground, CancellationToken token)
     {
         await start;
         var settings = activeSettings!;
@@ -171,7 +172,7 @@ internal sealed class DictationController : IAsyncDisposable
         {
             token.ThrowIfCancellationRequested();
             var target = !prepareOnly && settings.Output == "insertAtCursor"
-                ? await services.CaptureTarget(token) : null;
+                ? await services.CaptureTarget(foreground, token) : null;
             token.ThrowIfCancellationRequested();
             SetPhase(DictationPhase.Preparing, prepareOnly ? "Preparing local model — microphone is off" : "Loading local model — microphone is off");
             await services.EnsureModel(settings.Model, token);

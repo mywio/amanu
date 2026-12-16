@@ -131,7 +131,7 @@ final class DictationCoordinator {
             if phase.isBusy && (!next.enabled || changedShortcut || changedRecognition) {
                 cancel(showMessage: false)
             }
-            if changedModel && !phase.isBusy { unloadModel() }
+            if (changedModel || !next.enabled) && !phase.isBusy { unloadModel() }
             if !next.enabled || !next.prepareModelInBackground {
                 warmupTask?.cancel()
                 warmupTask = nil
@@ -340,7 +340,7 @@ final class DictationCoordinator {
     }
 
     func prepareModel() {
-        guard !phase.isBusy else { return }
+        guard running, !phase.isBusy else { return }
         startedFromHoldShortcut = false
         idleTask?.cancel()
         dismissTask?.cancel()

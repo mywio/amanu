@@ -276,6 +276,12 @@ struct SessionMeta {
     let attendees: [String]
     let app: String?
     var meetingMicIntervals: [MeetingMicInterval]? = nil
+    var trackMutes: [String: [ClosedRange<Int>]] = [:]
+
+    func manuallyMuted(speaker: String, start: Int, end: Int) -> Bool {
+        guard let side = speaker.split(separator: " ").first else { return false }
+        return trackMutes[String(side)]?.contains { $0.contains(start) && $0.contains(end) } == true
+    }
 
     var isSingleSource: Bool {
         tracks.count == 1 && tracks[0].speaker == "speaker"
@@ -339,11 +345,18 @@ struct SessionMeta {
                 return MeetingMicInterval(start_ms: start, end_ms: end, state: state)
             }
         }
+        var trackMutes: [String: [ClosedRange<Int>]] = [:]
+        for row in json["track_mute_intervals"] as? [[String: Any]] ?? [] {
+            guard let track = row["track"] as? String, track == "mic" || track == "system",
+                  let start = row["start_ms"] as? Int, let end = row["end_ms"] as? Int,
+                  start >= 0, end > start else { continue }
+            trackMutes[track == "mic" ? "me" : "them", default: []].append(start...end)
+        }
         return SessionMeta(
             tracks: tracks,
             title: (json["title"] as? String) ?? (calendar?["title"] as? String),
             attendees: calendar?["attendees"] as? [String] ?? [],
-            app: json["app"] as? String, meetingMicIntervals: intervals
+            app: json["app"] as? String, meetingMicIntervals: intervals, trackMutes: trackMutes
         )
     }
 }

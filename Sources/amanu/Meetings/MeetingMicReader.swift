@@ -14,16 +14,17 @@ struct MeetingMicTarget: Equatable, Sendable {
     let bundles: Set<String>
     let linkClient: MeetingClient?
 
-    init?(families: [String], link: String?) {
+    init?(families: [String], link: String?, probeBrowser: Bool = false) {
         let client = link.flatMap(URL.init(string:)).flatMap(MeetingClient.web)
         let native = ["com.microsoft.teams", "com.microsoft.teams2", "com.tinyspeck.slackmacgap"]
         let browsers = MicActivityMonitor.browserBundles.filter { !$0.hasSuffix(".helper") && $0 != "com.apple.WebKit.GPU" }
-        let known = client == nil ? native : native + browsers
+        let includeBrowsers = client != nil || probeBrowser
+        let known = includeBrowsers ? native + browsers : native
         var ids = Set(known.filter { id in
             families.contains { $0 == id || $0.hasPrefix(id + ".") }
         })
         if ids.contains("com.microsoft.teams") { ids.insert("com.microsoft.teams2") }
-        if client != nil, families.contains("com.apple.WebKit.GPU") { ids.insert("com.apple.Safari") }
+        if includeBrowsers, families.contains("com.apple.WebKit.GPU") { ids.insert("com.apple.Safari") }
         if ids.isEmpty, families.isEmpty, let client {
             ids = Set(browsers + native.filter { MeetingClient.native($0) == client })
         }
@@ -139,10 +140,15 @@ actor MeetingMicReader {
             index += 1
             guard let role = attribute(node, kAXRoleAttribute) as? String else { continue }
             if native == nil, role == "AXWebArea" {
-                guard let url = documentURL(node), let client = MeetingClient.web(url),
-                      link == nil || client == link else { continue }
-                scope = scopes.count
-                scopes.append(Scope(client: client, document: node, url: url))
+                if let url = documentURL(node), let client = MeetingClient.web(url),
+                   link == nil || client == link {
+                    scope = scopes.count
+                    scopes.append(Scope(client: client, document: node, url: url))
+                } else {
+                    // A supported call can be embedded in an unrelated document.
+                    // Never share microphone and leave evidence across frames.
+                    scope = nil
+                }
             }
             if let scope, role == kAXButtonRole || role == kAXCheckBoxRole {
                 let client = scopes[scope].client
