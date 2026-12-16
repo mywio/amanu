@@ -52,7 +52,7 @@ jobs:
         run: swift test --no-parallel
         env:
           AMANU_REQUIRE_LOCALVQE: "1"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: amanu-universal-macos-test
           path: ${{ runner.temp }}/amanu-package
