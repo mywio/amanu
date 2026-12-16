@@ -35,11 +35,20 @@ for mode in --clean --leak; do
   log="$temp/$mode.log"
   env -u GGML_METAL_NO_RESIDENCY "$temp/metal-teardown" "$mode" 2>&1 | tee "$log"
   grep -Eq 'use residency sets + = true' "$log"
+  grep -Fq 'creating a residency set collection' "$log"
   if [[ "$mode" == --leak ]]; then
+    grep -Fq 'unreleased Metal buffer shutdown' "$log"
+    # p1 emits the count at DEBUG, compiled out of the release binary.
+    # Only the pinned app bundle gets this compatibility path. All rebuilt
+    # candidates and future pins must show a nonzero count at teardown.
+    if [[ -d "$archive" ]] && grep -Fq 'ce0a6695b429326af947d77e09744b7dae4d3f5c2e4d4152eb4c84041b5d6bd8' "$repo/Package.swift"; then
+      echo "Bundled p1: verified residency-enabled allocation and clean process exit only"
+      continue
+    fi
     grep -Eq '[1-9][0-9]* residency set\(s\) still registered at teardown' "$log"
   elif grep -q 'still registered at teardown' "$log"; then
     echo "Unexpected live residency sets after clean shutdown" >&2
     exit 1
   fi
 done
-echo "PASS: clean shutdown and verified residency set teardown"
+echo "PASS: clean and leaked Metal buffers exited with residency enabled"

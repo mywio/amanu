@@ -57,7 +57,11 @@ compiles a standalone process against the **new** framework. It runs with
 
 The native check requires macOS 15 or later on Apple Silicon with a
 Metal device. It fails if residency is unavailable, the clean case leaves a
-set registered, or the leaked case fails to report a nonzero set count.
+set registered in the log, or a rebuilt candidate fails to report a nonzero
+set count in the leaked case. The pinned p1 app binary omits the debug count.
+For that bundle the check verifies residency collection creation, enabled
+residency, successful buffer allocation and normal exit in both modes.
+It cannot confirm the number of sets drained by p1.
 The helper also accepts a path to a bundled `whisper.framework`. It copies
 the framework to a temporary directory before signing the test copy.
 
