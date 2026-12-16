@@ -24,7 +24,7 @@ jobs:
     steps:
       # Always execute trusted default-branch code, never workflow_run artifacts
       # or the source branch's scripts.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: master
       - name: Verify the README visible on GitHub and both public assets
