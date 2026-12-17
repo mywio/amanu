@@ -171,7 +171,7 @@ jobs:
           }
 
       - name: Upload installer and update feed
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: Amanu-Windows-${{ inputs.version }}-x64
           path: ${{ runner.temp }}/amanu-release/*
