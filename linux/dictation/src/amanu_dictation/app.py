@@ -89,7 +89,8 @@ class DictationApplication:
         # application waits in the native desktop event loop.
         self.signal_timer = QTimer(self.window)
         self.signal_timer.setInterval(250)
-        self.signal_timer.timeout.connect(lambda: None)
+        self.quit_requested = False
+        self.signal_timer.timeout.connect(lambda: self.quit() if self.quit_requested else None)
         self.signal_timer.start()
 
     def apply_settings(self, settings):
@@ -145,7 +146,6 @@ class DictationApplication:
             return
         self.closing = True
         self.shortcuts.close()
-        self.server.close()
         self.window.setEnabled(False)
         self.menu.setEnabled(False)
         self.shutdown_future = self.controller.shutdown()
@@ -159,6 +159,7 @@ class DictationApplication:
         if not self.shutdown_future.done():
             return
         self.shutdown_timer.stop()
+        self.server.close()
         self.tray.hide()
         self.indicator.hide()
         self.window.allow_close = True
@@ -195,6 +196,9 @@ def main(argv=None) -> int:
     except Exception as error:
         print(f"Cannot start dictation: {error}", file=sys.stderr)
         return 1
-    signal.signal(signal.SIGINT, lambda *_: desktop.quit())
-    signal.signal(signal.SIGTERM, lambda *_: desktop.quit())
+    def request_quit(*_):
+        desktop.quit_requested = True
+
+    signal.signal(signal.SIGINT, request_quit)
+    signal.signal(signal.SIGTERM, request_quit)
     return app.exec()

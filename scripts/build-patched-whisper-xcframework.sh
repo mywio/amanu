@@ -81,6 +81,23 @@ FRAMEWORK="$(find "$TEMP/whisper.xcframework" -type d -name whisper.framework \
   -path '*macos-arm64_x86_64*' | head -1)"
 test -n "$FRAMEWORK"
 rm -rf "$FRAMEWORK/_CodeSignature" "$FRAMEWORK/Versions/A/_CodeSignature"
+SLICE="$(dirname "$FRAMEWORK")"
+rm -rf "$SLICE/dSYMs/whisper.framework.dSYM" "$SLICE/dSYMs/whisper.dSYM" "$SLICE/whisper.dSYM"
+python3 - "$TEMP/whisper.xcframework/Info.plist" "$FRAMEWORK/Resources/Info.plist" <<'PYTHON'
+import pathlib
+import plistlib
+import sys
+
+index, metadata = map(pathlib.Path, sys.argv[1:])
+info = plistlib.loads(index.read_bytes())
+for library in info["AvailableLibraries"]:
+    if library["SupportedPlatform"] == "macos":
+        library.pop("DebugSymbolsPath", None)
+index.write_bytes(plistlib.dumps(info))
+info = plistlib.loads(metadata.read_bytes())
+info["MinimumOSVersion"] = "14.2"
+metadata.write_bytes(plistlib.dumps(info))
+PYTHON
 TARGET="$FRAMEWORK/Versions/A/whisper"
 test -f "$TARGET"
 rm "$TARGET"
@@ -101,7 +118,8 @@ grep -q "_whisper_init_from_file_with_params" "$TEMP/symbols.txt"
 # Preserve Swift API module map, headers, plist and all other platform slices.
 # Only replace the MAC universal Mach-O; the Whisper C ABI is unchanged.
 
-ARCHIVE="$DEST/whisper-b5130-metal-teardown-p1-xcframework.zip"
+ARCHIVE="$DEST/whisper-b5130-metal-teardown-p2-xcframework.zip"
+rm -f "$ARCHIVE"
 (cd "$TEMP" && zip -q -y -r "$ARCHIVE" whisper.xcframework)
 archive_sha="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
 printf '%s  %s\n' "$archive_sha" "$(basename "$ARCHIVE")" | tee "$DEST/SHA256SUMS"

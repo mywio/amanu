@@ -8,7 +8,7 @@ import os.lock
 /// CoreML model bundle.
 actor LiveTranscriptionCoordinator {
     private struct AudioPacket: @unchecked Sendable {
-        var buffer: AVAudioPCMBuffer
+        var buffer: AVAudioPCMBuffer?
     }
 
     enum Status: Sendable, Equatable {
@@ -182,7 +182,13 @@ actor LiveTranscriptionCoordinator {
             case .enqueued:
                 break
             case .dropped:
-                Task { await self?.pipelineOverloaded(epoch: epoch) }
+                // An occasional audio drop is tolerable, a lost boundary would
+                // join speech across a mute. Stop preview if it cannot be queued.
+                if buffer == nil {
+                    Task { await self?.fail("Live transcript queue full during mute", epoch: epoch) }
+                } else {
+                    Task { await self?.pipelineOverloaded(epoch: epoch) }
+                }
             case .terminated:
                 break
             @unknown default:
@@ -267,9 +273,12 @@ actor LiveTranscriptionCoordinator {
             do {
                 for await packet in stream {
                     guard !Task.isCancelled else { return }
-                    let seconds = Double(packet.buffer.frameLength)
-                        / packet.buffer.format.sampleRate
-                    _ = try await manager.process(audioBuffer: packet.buffer)
+                    guard let buffer = packet.buffer else {
+                        await self?.endSegment(on: source, epoch: epoch)
+                        continue
+                    }
+                    let seconds = Double(buffer.frameLength) / buffer.format.sampleRate
+                    _ = try await manager.process(audioBuffer: buffer)
                     let spoken = pulse?.withLock { decoded -> Bool in
                         defer { decoded = false }
                         return decoded
@@ -325,6 +334,8 @@ actor LiveTranscriptionCoordinator {
     /// accumulation the next block would otherwise be appended to — the whole
     /// meeting decoded again on every chunk, into one paragraph per speaker.
     private func endSegment(on source: Source, epoch: Int) async {
+        guard transcript.epoch == epoch else { return }
+        silentSeconds[source] = 0
         guard transcript.endSegment(speaker: source.speaker, epoch: epoch) else { return }
         partials.close(source.speaker)
         publish()

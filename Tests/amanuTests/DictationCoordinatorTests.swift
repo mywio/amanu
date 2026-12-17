@@ -7,6 +7,21 @@ import Testing
 @Suite("Dictation meeting handoff", .serialized, .freshHome)
 @MainActor
 struct DictationCoordinatorTests {
+    @Test("Idle cancellation keeps a prepared model until shutdown drains it")
+    func idleCancellationPreservesWarmup() async throws {
+        let fixture = try Fixture(blockPreparation: true)
+        defer { fixture.shutdown() }
+        try await waitForDictation { fixture.prepareGate.hasWaiters }
+        fixture.coordinator.cancel()
+        fixture.coordinator.suspendShortcuts(true)
+        fixture.coordinator.suspendShortcuts(false)
+        #expect(fixture.coordinator.phase == .idle)
+        #expect(fixture.coordinator.message.isEmpty)
+        fixture.prepareGate.open()
+        await fixture.coordinator.waitForShutdown()
+        #expect(await fixture.backend.releases == 1)
+    }
+
     @Test("A meeting drains dictation once and finishes it to the clipboard")
     func listeningHandoffPreservesSpeech() async throws {
         let fixture = try Fixture()

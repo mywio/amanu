@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import threading
+import weakref
 import time
 import numpy as np
 
@@ -20,8 +21,17 @@ class Microphone:
     sample_rate: float
 
 
+_captures = weakref.WeakSet()
+
+
 def microphones() -> list[Microphone]:
     import sounddevice as sd
+    # PortAudio enumerates devices only at initialization. All stream
+    # lifecycle calls are made by the Qt thread, never by the audio callback.
+    if not any(capture.stream is not None for capture in _captures):
+        sd.stop()
+        sd._terminate()
+        sd._initialize()
     hosts = sd.query_hostapis()
     result = []
     seen: dict[str, int] = {}
@@ -100,6 +110,7 @@ class SampleBuffer:
 
 class AudioCapture:
     def __init__(self, *, clock=time.monotonic):
+        _captures.add(self)
         self.clock = clock
         self.stream = None
         self.buffer: SampleBuffer | None = None
@@ -123,12 +134,14 @@ class AudioCapture:
             selected = next((item for item in available if item.index == index), None)
         if selected is None:
             raise CaptureError("No default microphone is available. Choose a microphone in Settings.")
-        rate = 16000.0
-        try:
-            sd.check_input_settings(device=index, channels=1, dtype="float32", samplerate=rate)
-        except sd.PortAudioError:
-            rate = selected.sample_rate
-            sd.check_input_settings(device=index, channels=1, dtype="float32", samplerate=rate)
+        for channels, rate in ((1, 16000.0), (1, selected.sample_rate), (2, 16000.0), (2, selected.sample_rate)):
+            try:
+                sd.check_input_settings(device=index, channels=channels, dtype="float32", samplerate=rate)
+                break
+            except sd.PortAudioError:
+                continue
+        else:
+            raise CaptureError("This microphone does not support mono or stereo capture.")
         self.sample_rate = rate
         self.buffer = SampleBuffer(settings.sample_limit(rate))
         self.limit_seconds = self.buffer.maximum_samples / rate
@@ -142,7 +155,7 @@ class AudioCapture:
 
         self.started_at = clock()
         try:
-            self.stream = sd.InputStream(device=index, samplerate=rate, channels=1,
+            self.stream = sd.InputStream(device=index, samplerate=rate, channels=channels,
                                          dtype="float32", callback=callback)
             self.stream.start()
         except Exception:

@@ -14,18 +14,33 @@ internal sealed class DictationTextTarget
     private DictationTextTarget(IntPtr window, int[] identity, TextPatternRange selection)
         => (this.window, this.identity, this.selection) = (window, identity, selection);
 
-    public static DictationTextTarget? Capture()
+    private static bool ExternalWindow(IntPtr handle) =>
+        handle != IntPtr.Zero && GetWindowThreadProcessId(handle, out var pid) != 0 && pid != Environment.ProcessId;
+
+    public static IntPtr ForegroundWindow() => GetForegroundWindow();
+
+    public static async Task<DictationTextTarget?> CaptureAsync(IntPtr foreground, CancellationToken token)
+    {
+        if (!ExternalWindow(foreground)) return null;
+        try
+        {
+            return await Task.Run(() => Capture(foreground), token).WaitAsync(TimeSpan.FromSeconds(1), token);
+        }
+        catch (TimeoutException) { return null; }
+    }
+
+    private static DictationTextTarget? Capture(IntPtr window)
     {
         try
         {
-            var window = GetForegroundWindow();
+            if (window != GetForegroundWindow()) return null;
             var element = AutomationElement.FocusedElement;
-            if (window == IntPtr.Zero || element is null || element.Current.IsPassword || !element.Current.IsEnabled
+            if (window == IntPtr.Zero || element is null || element.Current.ProcessId == Environment.ProcessId || element.Current.IsPassword || !element.Current.IsEnabled
                 || !element.TryGetCurrentPattern(TextPattern.Pattern, out var pattern)) return null;
             var text = (TextPattern)pattern;
             var selections = text.GetSelection();
             if (selections.Length != 1 || !Equals(text.DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute), false)) return null;
-            return new(window, element.GetRuntimeId(), selections[0].Clone());
+            return GetForegroundWindow() == window ? new(window, element.GetRuntimeId(), selections[0].Clone()) : null;
         }
         catch (Exception exception) when (exception is ElementNotAvailableException or InvalidOperationException or COMException) { return null; }
     }
@@ -34,9 +49,9 @@ internal sealed class DictationTextTarget
     {
         try
         {
-            if (GetForegroundWindow() != window) return false;
+            if (GetForegroundWindow() != window || !ExternalWindow(window)) return false;
             var element = AutomationElement.FocusedElement;
-            if (element is null || element.Current.IsPassword || !element.Current.IsEnabled || !element.Current.HasKeyboardFocus
+            if (element is null || element.Current.ProcessId == Environment.ProcessId || element.Current.IsPassword || !element.Current.IsEnabled || !element.Current.HasKeyboardFocus
                 || !Automation.Compare(element.GetRuntimeId(), identity)
                 || !element.TryGetCurrentPattern(TextPattern.Pattern, out var pattern)) return false;
             var text = (TextPattern)pattern;
@@ -59,11 +74,18 @@ internal sealed class DictationTextTarget
             try { Clipboard.SetText(text, TextDataFormat.UnicodeText); break; }
             catch (ExternalException) when (attempt < 4) { await Task.Delay(60, token); }
         }
+        var clipboardVersion = GetClipboardSequenceNumber();
         if (!insert || mayInsert?.Invoke() == false) return "Copied to clipboard";
         if (target is null) return "Copied — paste into your text field";
         for (var attempt = 0; attempt < 20 && ModifiersDown(); attempt++) await Task.Delay(25, token);
         token.ThrowIfCancellationRequested();
-        if (ModifiersDown() || !target.IsStillFocused()) return "Copied — focus changed; paste when ready";
+        bool focused;
+        try { focused = await Task.Run(target.IsStillFocused, token).WaitAsync(TimeSpan.FromSeconds(1), token); }
+        catch (TimeoutException) { return "Copied — paste into your text field"; }
+        token.ThrowIfCancellationRequested();
+        if (!focused || ModifiersDown() || GetForegroundWindow() != target.window ||
+            GetClipboardSequenceNumber() != clipboardVersion)
+            return "Copied — focus or clipboard changed; paste when ready";
         // A meeting can start during clipboard retries, modifier release, or the
         // cross-process focus checks. Consult its reservation just before SendInput.
         if (mayInsert?.Invoke() == false) return "Copied — meeting started; paste when ready";
@@ -90,6 +112,8 @@ internal sealed class DictationTextTarget
     }
     [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { public ushort key, scan; public uint flags, time; public UIntPtr extra; }
     [StructLayout(LayoutKind.Sequential)] private struct MouseInput { public int x, y; public uint data, flags, time; public UIntPtr extra; }
+    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] input, int size);
 }

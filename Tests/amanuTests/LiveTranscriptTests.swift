@@ -327,7 +327,12 @@ struct LiveTranscriptTests {
 
         let received = OSAllocatedUnfairLock(initialState: [[Float]]())
         let relay = LiveAudioBufferRelay()
+        let boundaries = OSAllocatedUnfairLock(initialState: 0)
         relay.install { buffer in
+            guard let buffer else {
+                boundaries.withLock { $0 += 1 }
+                return
+            }
             received.withLock { values in
                 values.append(Array(UnsafeBufferPointer(
                     start: buffer.floatChannelData![0], count: Int(buffer.frameLength))))
@@ -339,6 +344,8 @@ struct LiveTranscriptTests {
         #expect(received.withLock { $0 } == [[0.25, -0.5]])
 
         relay.isPaused = true
+        relay.isPaused = true
+        #expect(boundaries.withLock { $0 } == 1)
         #expect(!relay.forward(source))
         #expect(received.withLock { $0.count } == 1)
 

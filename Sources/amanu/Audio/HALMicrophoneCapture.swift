@@ -257,14 +257,16 @@ final class HALMicrophoneCapture: @unchecked Sendable {
         return format
     }
 
-    private static func usablePCM(
+    static func usablePCM(
         _ asbd: inout AudioStreamBasicDescription
     ) -> AVAudioFormat? {
         guard asbd.mFormatID == kAudioFormatLinearPCM,
               asbd.mSampleRate > 0,
-              asbd.mChannelsPerFrame > 0,
-              let format = AVAudioFormat(streamDescription: &asbd)
-        else { return nil }
+              (1...65535).contains(asbd.mChannelsPerFrame) else { return nil }
+        let layout = asbd.mChannelsPerFrame > 2
+            ? AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | asbd.mChannelsPerFrame)
+            : nil
+        guard let format = AVAudioFormat(streamDescription: &asbd, channelLayout: layout) else { return nil }
         switch format.commonFormat {
         case .pcmFormatFloat32, .pcmFormatInt16, .pcmFormatInt32:
             return format

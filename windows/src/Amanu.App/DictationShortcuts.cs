@@ -57,7 +57,11 @@ internal sealed class DictationShortcuts : IDisposable
         if (!RegisterHotKey(source.Handle, 1, value.Shortcut.Modifiers | 0x4000, (uint)value.Shortcut.Key))
             throw new Win32Exception(Marshal.GetLastWin32Error(), $"{value.Shortcut.Display} is already in use. Choose another dictation shortcut.");
         if (!RegisterHotKey(source.Handle, 2, value.CancelShortcut.Modifiers | 0x4000, (uint)value.CancelShortcut.Key))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), $"{value.CancelShortcut.Display} is already in use. Choose another cancel shortcut.");
+        {
+            var error = Marshal.GetLastWin32Error();
+            Unregister();
+            throw new Win32Exception(error, $"{value.CancelShortcut.Display} is already in use. Choose another cancel shortcut.");
+        }
     }
 
     private void Unregister()

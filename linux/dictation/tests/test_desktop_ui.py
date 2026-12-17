@@ -108,3 +108,15 @@ def test_settings_window_exposes_every_persistent_field(app, monkeypatch, tmp_pa
     window.allow_close = True
     window.close()
     controller.shutdown()
+
+
+def test_wayland_shortcuts_share_socket_across_session_environments(monkeypatch):
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("XDG_SESSION_ID", "4")
+    path = socket_path()
+    monkeypatch.delenv("XDG_SESSION_ID")
+    monkeypatch.setenv("DISPLAY", ":1")
+    assert socket_path() == path
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    assert socket_path() != path

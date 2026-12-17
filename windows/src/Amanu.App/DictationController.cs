@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows.Threading;
 using Amanu.Core.Dictation;
@@ -25,7 +26,7 @@ internal sealed class DictationController : IAsyncDisposable
     private IDictationAudioCapture? capture;
     private IDictationSpeechWorker? worker;
     private DictationSettings? activeSettings;
-    private DateTimeOffset listeningAt;
+    private long listeningAt;
     private DateTimeOffset hideAt = DateTimeOffset.MaxValue;
     private bool disposed;
     private bool limitReached, meetingInterrupted, captureRequested;
@@ -148,16 +149,19 @@ internal sealed class DictationController : IAsyncDisposable
         activeSettings = Settings; finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
         microphoneReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
         limitReached = meetingInterrupted = captureRequested = false;
-        var target = !prepareOnly && Settings.Output == "insertAtCursor" ? services.CaptureTarget() : null;
-        // Yield once so operation is set before an immediate validation failure reaches the finally block.
-        operation = RunAsync(prepareOnly, target, cancellation.Token);
+        // Publish both the reservation and the hold-release state before any callback.
+        Phase = DictationPhase.Preparing;
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var foreground = DictationTextTarget.ForegroundWindow();
+        var current = operation = RunAsync(prepareOnly, start.Task, foreground, cancellation.Token);
+        start.SetResult();
         Changed?.Invoke(this, EventArgs.Empty);
-        return operation;
+        return current;
     }
 
-    private async Task RunAsync(bool prepareOnly, DictationTextTarget? target, CancellationToken token)
+    private async Task RunAsync(bool prepareOnly, Task start, IntPtr foreground, CancellationToken token)
     {
-        await Task.Yield();
+        await start;
         var settings = activeSettings!;
         DictationAudio audio = default;
         IDisposable? cpu = null;
@@ -166,6 +170,10 @@ internal sealed class DictationController : IAsyncDisposable
         string? completedText = null;
         try
         {
+            token.ThrowIfCancellationRequested();
+            var target = !prepareOnly && settings.Output == "insertAtCursor"
+                ? await services.CaptureTarget(foreground, token) : null;
+            token.ThrowIfCancellationRequested();
             SetPhase(DictationPhase.Preparing, prepareOnly ? "Preparing local model — microphone is off" : "Loading local model — microphone is off");
             await services.EnsureModel(settings.Model, token);
             token.ThrowIfCancellationRequested();
@@ -173,7 +181,7 @@ internal sealed class DictationController : IAsyncDisposable
             cpu = await models.CpuTranscription.EnterLiveAsync(token);
             var modelPath = models.ModelPath(settings.Model);
             if (worker is not null && worker.ModelKey != DictationSpeechWorker.Key(modelPath, settings.Language, settings.Threads))
-            { await worker.DisposeAsync(); worker = null; }
+            { var old = worker; worker = null; await old.DisposeAsync(); }
             worker ??= await services.CreateWorker(settings, token);
             token.ThrowIfCancellationRequested();
             if (settings.AudioCues) await PlayCueAsync(settings.StartSound, settings.CueVolume, token);
@@ -181,7 +189,7 @@ internal sealed class DictationController : IAsyncDisposable
             captureRequested = true;
             capture = services.CreateCapture(settings.MaximumSamples);
             await capture.StartAsync(settings.MicrophoneId, token);
-            listeningAt = DateTimeOffset.UtcNow;
+            listeningAt = Stopwatch.GetTimestamp();
             if (!meetingInterrupted) SetPhase(DictationPhase.Listening, settings.Activation == "hold" ? "Release the shortcut to transcribe" : "Press the shortcut again when finished");
             await finish!.Task.WaitAsync(token);
             SetPhase(DictationPhase.Processing, meetingInterrupted ? "Meeting started · finishing dictation for the clipboard"
@@ -271,7 +279,7 @@ internal sealed class DictationController : IAsyncDisposable
         {
             if (capture.Error is { } error) { finish?.TrySetException(error); return; }
             if (capture.SecondsSincePacket > 5) { finish?.TrySetException(new IOException("The microphone stopped delivering audio. Check its connection and Windows microphone privacy settings.")); return; }
-            var elapsed = (DateTimeOffset.UtcNow - listeningAt).TotalSeconds;
+            var elapsed = Stopwatch.GetElapsedTime(listeningAt).TotalSeconds;
             if (capture.IsFull || elapsed >= activeSettings!.MaxDurationSeconds) { limitReached = true; Stop(); }
             indicator?.Present(Settings, "Listening", Status, true, true, elapsed, capture.Level);
         }
@@ -367,7 +375,7 @@ internal sealed class DictationController : IAsyncDisposable
         DetachMeetingHandoff(); models.Progress -= OnDownloadProgress;
         Cancel(); shortcuts?.Dispose(); indicator?.Close();
         if (operation is { } active) await active;
-        if (worker is not null) { await worker.DisposeAsync(); worker = null; }
+        if (worker is not null) { var old = worker; worker = null; await old.DisposeAsync(); }
     }
 
     /// <summary>The dispatcher cannot be awaited once Windows has begun closing the application.</summary>

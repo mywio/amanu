@@ -5,6 +5,19 @@ namespace Amanu.Core.Tests;
 
 public sealed class MeetingParticipantsTests
 {
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("""{"names":null,"sources":42,"source":[]}""")]
+    [InlineData("""{"names":{"me":false},"sources":{"me":[]}}""")]
+    public void Broken_legacy_labels_do_not_block_manual_entry(string json)
+    {
+        using var meeting = new TemporaryDirectory();
+        File.WriteAllText(Path.Combine(meeting.Path, "speakers.json"), json);
+        Assert.Empty(MeetingParticipants.Read(meeting.Path));
+        Assert.Equal(new[] { "Alex" }, MeetingParticipants.Add(meeting.Path, "Alex"));
+    }
+
     [Fact]
     public void Multiple_people_can_be_added_without_a_transcript_or_invite()
     {

@@ -58,8 +58,8 @@ enum MeetingClient: String, Sendable {
         let action = value.components(separatedBy: " (").first ?? value
         let verb: String
         switch action {
-        case "turn off microphone", "turn off your microphone": return .unmuted
-        case "turn on microphone", "turn on your microphone": return .muted
+        case "выключить микрофон", "отключить микрофон", "turn off microphone", "turn off your microphone": return .unmuted
+        case "включить микрофон", "turn on microphone", "turn on your microphone": return .muted
         default:
             if action == "mute" || action.hasPrefix("mute ") { verb = "mute" }
             else if action == "unmute" || action.hasPrefix("unmute ") { verb = "unmute" }
@@ -78,9 +78,9 @@ enum MeetingClient: String, Sendable {
     func isLeaveControl(_ label: String) -> Bool {
         let action = label.lowercased().components(separatedBy: " (")[0]
         switch self {
-        case .meet: return ["leave call", "leave the call"].contains(action)
-        case .teams: return ["leave", "leave call", "leave meeting", "hang up"].contains(action)
-        case .slack: return ["leave huddle", "leave this huddle", "leave the huddle"].contains(action)
+        case .meet: return ["покинуть звонок", "завершить звонок", "выйти из встречи", "leave call", "leave the call"].contains(action)
+        case .teams: return ["покинуть", "выйти", "завершить звонок", "leave", "leave call", "leave meeting", "hang up"].contains(action)
+        case .slack: return ["покинуть аудиоканал", "выйти из аудиоканала", "leave huddle", "leave this huddle", "leave the huddle"].contains(action)
         }
     }
 }

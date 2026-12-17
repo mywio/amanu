@@ -57,7 +57,7 @@ internal sealed unsafe class DictationSpeechRuntime : IDisposable
     public string Transcribe(ReadOnlySpan<float> samples)
     {
         var run = new RunParams(); Function<InitRun>("transcribe_run_params_init")(ref run);
-        run.language = string.IsNullOrEmpty(language) || language == "auto" ? IntPtr.Zero : Marshal.StringToCoTaskMemUTF8(language);
+        run.language = string.IsNullOrEmpty(language) || string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase) ? IntPtr.Zero : Marshal.StringToCoTaskMemUTF8(language);
         try
         {
             fixed (float* pcm = samples) Check(Function<Run>("transcribe_run")(session, pcm, samples.Length, ref run));

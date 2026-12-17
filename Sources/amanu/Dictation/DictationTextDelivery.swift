@@ -245,12 +245,25 @@ final class DictationTextDelivery {
         return value
     }
 
+    private static func pasteKey() -> CGKeyCode? {
+        // Resolve the Command layer as well as the regular keyboard layout.
+        for key in 0..<128 {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true) else { continue }
+            event.flags = .maskCommand
+            if NSEvent(cgEvent: event)?.characters(byApplyingModifiers: .command)?.lowercased() == "v" {
+                return CGKeyCode(key)
+            }
+        }
+        return nil
+    }
+
     private static func postPaste(_ pid: pid_t) -> Bool {
         guard accessibilityGranted, CGPreflightPostEventAccess(),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let key = pasteKey(),
               let source = CGEventSource(stateID: .privateState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
+              let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else {
             return false
         }
         down.flags = .maskCommand

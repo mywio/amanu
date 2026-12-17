@@ -36,7 +36,7 @@ class GlobalShortcuts(QObject):
         self.held = False
         self.release_timer = QTimer(self)
         self.release_timer.setSingleShot(True)
-        self.release_timer.setInterval(15)
+        self.release_timer.setInterval(30)
         self.release_timer.timeout.connect(self._release)
 
     def configure(self, settings: Settings) -> str:
@@ -53,7 +53,7 @@ class GlobalShortcuts(QObject):
             num_lock = 0
             num_key = self.display.keysym_to_keycode(XK.string_to_keysym("Num_Lock"))
             for index, keycodes in enumerate(self.display.get_modifier_mapping()):
-                if num_key in keycodes:
+                if num_key and num_key in keycodes:
                     num_lock |= 1 << index
             ignore = X.LockMask | num_lock
             modifier_masks = {"Ctrl": X.ControlMask, "Alt": X.Mod1Mask,
@@ -67,6 +67,8 @@ class GlobalShortcuts(QObject):
                 if not keysym:
                     raise ValueError(f"The current keyboard does not provide {key}.")
                 keycode = self.display.keysym_to_keycode(keysym)
+                if not keycode and len(key) == 1:
+                    keycode = self.display.keysym_to_keycode(XK.string_to_keysym(key.lower()))
                 if not keycode:
                     raise ValueError(f"The current keyboard does not provide {key}.")
                 modifiers = 0
@@ -104,12 +106,26 @@ class GlobalShortcuts(QObject):
                     if any(code == event.detail and action == "dictation" for (code, _), action in self.bindings.items()):
                         # X11 repeat is a release/press pair. Defer only the release,
                         # so a held shortcut cannot start a succession of utterances.
+                        self.release_code = event.detail
                         self.release_timer.start()
         except Exception as error:
             self.close()
             self.failure.emit(f"Global shortcuts stopped: {error}")
 
     def _release(self):
+        if self.held and self.display:
+            # Check physical state even when the Qt event loop was blocked
+            # long enough for the repeat press to be waiting in Xlib.
+            try:
+                keys = self.display.query_keymap()
+                self._read()
+                code = self.release_code
+                if keys[code >> 3] & (1 << (code & 7)):
+                    return
+            except Exception as error:
+                self.close()
+                self.failure.emit(f"Global shortcuts stopped: {error}")
+                return
         if self.held:
             self.held = False
             self.released.emit()
@@ -245,6 +261,9 @@ class TextDelivery:
         try:
             from Xlib import X, XK
             from Xlib.ext import xtest
+            QApplication.sync()
+            if not QApplication.clipboard().ownsClipboard() or QApplication.clipboard().text() != text:
+                return "Clipboard changed. Use Copy last dictation to retry."
             if self._modifiers_down():
                 return "Copied. Release shortcut modifiers, then paste."
             control = self.display.keysym_to_keycode(XK.string_to_keysym("Control_L"))

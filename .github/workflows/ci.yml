@@ -39,5 +39,7 @@ jobs:
         run: make build
       - name: Landing checks
         run: python3 landing/tests/check.py
+      - name: Whisper source and lifecycle tests
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - name: Release-script tests
         run: python3 -m unittest discover -s Tests/scripts -p 'test_*.py'

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using Amanu.Core.Dictation;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -27,6 +28,8 @@ internal sealed class DictationAudioCapture : IDictationAudioCapture
     private MMDevice? device;
     private LiveAudioResampler? resampler;
     private int stopping;
+    private bool started;
+    private Exception? stopFailure;
     private long lastPacket = Stopwatch.GetTimestamp();
     private Exception? error;
 
@@ -67,7 +70,9 @@ internal sealed class DictationAudioCapture : IDictationAudioCapture
             stopped.TrySetResult();
         };
         Interlocked.Exchange(ref lastPacket, Stopwatch.GetTimestamp());
+        token.ThrowIfCancellationRequested();
         recorder.StartRecording();
+        started = true;
     }, token);
 
     private void OnData(ReadOnlySpan<byte> bytes, AudioClientBufferFlags flags, long position, long timestamp)
@@ -76,8 +81,8 @@ internal sealed class DictationAudioCapture : IDictationAudioCapture
         try
         {
             var samples = resampler.Convert(bytes, flags.HasFlag(AudioClientBufferFlags.Silent));
-            buffer.Append(samples);
-            Array.Clear(samples);
+            try { buffer.Append(samples); }
+            finally { Array.Clear(samples); }
             Interlocked.Exchange(ref lastPacket, Stopwatch.GetTimestamp());
         }
         catch (Exception exception) { Volatile.Write(ref error, exception); }
@@ -86,6 +91,7 @@ internal sealed class DictationAudioCapture : IDictationAudioCapture
     public async Task<DictationAudio> FinishAsync()
     {
         await StopDeviceAsync().ConfigureAwait(false);
+        if (stopFailure is not null) throw new IOException("Could not stop dictation cleanly.", stopFailure);
         return buffer.Take();
     }
 
@@ -111,7 +117,14 @@ internal sealed class DictationAudioCapture : IDictationAudioCapture
         {
             try
             {
-                current.StopRecording();
+                if (!started) return;
+                try { current.StopRecording(); }
+                catch (Exception exception)
+                {
+                    // Finish reports a failed drain. Disposal still releases the device for meetings.
+                    stopFailure = exception;
+                    return;
+                }
                 try { await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
                 catch (TimeoutException) { }
             }

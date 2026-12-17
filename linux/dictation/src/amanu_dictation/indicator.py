@@ -182,6 +182,7 @@ class DictationIndicator(QWidget):
             if self.windowHandle():
                 self.windowHandle().startSystemMove()
             return
+        self.drag_origin = self.pos()
         self.drag_offset = event.globalPosition().toPoint() - self.pos()
 
     def _drag(self, event):
@@ -193,6 +194,8 @@ class DictationIndicator(QWidget):
             return
         self.drag_offset = None
         from PySide6.QtWidgets import QApplication
+        if (self.pos() - self.drag_origin).manhattanLength() < QApplication.startDragDistance():
+            return
         screen = QApplication.screenAt(self.frameGeometry().center()) or self._screen()
         if screen:
             x, y = custom_fractions(screen.availableGeometry(), self.frameGeometry(), self.settings.indicator_margin)

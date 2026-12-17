@@ -19,6 +19,11 @@ struct MeetingMicTests {
         #expect(MeetingClient.web(URL(string: "https://app.slack.com/client/T/huddle")) == .slack)
         #expect(MeetingClient.slack.isLeaveControl("Leave huddle"))
         #expect(!MeetingClient.meet.isLeaveControl("Join now"))
+        #expect(MeetingMicTarget(families: ["com.google.Chrome"], link: nil) == nil)
+        #expect(MeetingMicTarget(families: ["com.apple.WebKit.GPU"], link: "https://zoom.us/j/123") == nil)
+        #expect(MeetingMicTarget(families: ["com.google.Chrome"], link: "https://meet.google.com/abc") != nil)
+        #expect(MeetingClient.meet.micState(label: "Включить микрофон", identifier: "") == .muted)
+        #expect(MeetingClient.teams.isLeaveControl("Выйти"))
         #expect(MeetingMicTarget(families: [], link: nil) == nil)
         #expect(MeetingMicTarget(families: ["us.zoom.xos"], link: nil) == nil)
         #expect(MeetingMicTarget(families: [], link: "https://meet.google.com/abc-defg-hij") != nil)
@@ -39,7 +44,8 @@ struct MeetingMicTests {
                 switch (Int(id - pid), key) {
                 case (0, kAXWindowsAttribute): return elements([1])
                 case (1, kAXRoleAttribute): return "AXWindow" as CFString
-                case (1, kAXChildrenAttribute): return elements([2, 5])
+                case (1, kAXChildrenAttribute): return elements([8, 2, 5] + Array(repeating: 9, count: 2300))
+                case (9, kAXRoleAttribute): return "AXStaticText" as CFString
                 case (2, kAXRoleAttribute), (5, kAXRoleAttribute): return "AXWebArea" as CFString
                 case (2, kAXURLAttribute): return "https://meet.google.com/aaa-bbbb-ccc" as CFString
                 case (5, kAXURLAttribute): return "https://\(otherHost)/xxx-yyyy-zzz" as CFString

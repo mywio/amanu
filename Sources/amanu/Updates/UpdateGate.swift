@@ -55,7 +55,7 @@ final class UpdateGate {
 
     /// The recording ended; anything held back may go ahead now.
     func recordingDidFinish() {
-        guard let install = postponedInstall else { return }
+        guard !isRecording(), let install = postponedInstall else { return }
         postponedInstall = nil
         install()
     }

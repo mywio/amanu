@@ -38,9 +38,27 @@ struct MediaImportEntryPointTests {
 
     @Test("The import picker accepts multiple audio and video files, but not folders")
     func pickerConfiguration() {
+        // The Tahoe CI session can time out talking to the remote open
+        // panel service and return default values for every property.
+        // Exercise selection policy everywhere and AppKit on the 15 jobs.
+        final class Selection: MediaImportSelection {
+            var allowsMultipleSelection = false
+            var canChooseFiles = false
+            var canChooseDirectories = true
+            var allowedContentTypes: [UTType] = []
+        }
+        let selection = Selection()
+        MediaImportPicker.configureSelection(selection)
+        checkSelection(selection)
+        if #available(macOS 26, *), ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+            return
+        }
         let panel = NSOpenPanel()
         MediaImportPicker.configure(panel)
+        checkSelection(panel)
+    }
 
+    private func checkSelection(_ panel: any MediaImportSelection) {
         #expect(panel.allowsMultipleSelection)
         #expect(panel.canChooseFiles)
         #expect(!panel.canChooseDirectories)

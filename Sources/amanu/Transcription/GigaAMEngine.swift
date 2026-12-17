@@ -147,6 +147,10 @@ private final class GigaAMCPPRuntime: GigaAMRuntime, @unchecked Sendable {
     private let lock = NSLock()
     private var session: OpaquePointer?
 
+    deinit {
+        if let session { transcribe_session_free(session) }
+    }
+
     func prepare(model: URL) async throws {
         try await DedicatedThread.run("gigaam load") { [self] in try load(model) }
     }

@@ -265,7 +265,7 @@ final class AppController {
     /// available at all.
     private lazy var updates = AppUpdates(
         gate: UpdateGate(isRecording: { [weak self] in
-            self?.isRecording == true || self?.dictation.isBusy == true
+            self?.startingMeeting == true || self?.isRecording == true || self?.dictation.isBusy == true
         })
     )
     private let transcription = TranscriptionCoordinator()
@@ -282,6 +282,7 @@ final class AppController {
     /// four things need this one fact about it (the settings form, the setup
     /// form, the update gate, and the quit alert) and none of them need the
     /// session.
+    private var startingMeeting = false
     var isRecording: Bool { session != nil }
     /// How long the current recording has been running, or nil when there is
     /// none. Both facts in one answer, because whoever is about to be
@@ -379,6 +380,7 @@ final class AppController {
         }
         dictation.onStateChange = { [weak self] phase, message in
             guard let self else { return }
+            if !phase.isBusy { updates.recordingDidFinish() }
             menuBar.updateDictation(phase: phase, message: message,
                 enabled: DictationSettingsStore.load().enabled, canCopy: dictation.lastText != nil)
             if settingsBuilt { self.settings.showDictationStatus(message, busy: phase.isBusy) }
@@ -616,12 +618,16 @@ final class AppController {
     /// cancellation handler and staging-folder cleanup rather than leaving a
     /// half-written `.import-*` folder behind.
     func prepareForTermination(completion: @escaping () -> Void) -> Bool {
-        guard let running = mediaImportTask else { return false }
-        imports.close()
-        running.cancel()
-        Task { [mediaImport] in
-            await mediaImport.cancel()
-            await running.value
+        let running = mediaImportTask
+        if running != nil { imports.close() }
+        running?.cancel()
+        dictation.shutdown()
+        Task { [mediaImport, dictation] in
+            await dictation.waitForShutdown()
+            if let running {
+                await mediaImport.cancel()
+                await running.value
+            }
             completion()
         }
         return true
@@ -783,6 +789,12 @@ final class AppController {
     @discardableResult
     private func startSession(trigger: RecordingSession.Trigger, context: MeetingContext) -> Bool {
         guard session == nil else { return true }
+        guard !startingMeeting else { return false }
+        startingMeeting = true
+        defer {
+            startingMeeting = false
+            if session == nil { updates.recordingDidFinish() }
+        }
         dictation.meetingWillStart()
         // A preview is advisory. Never let its HAL IOProcs compete with the
         // microphone and system taps that must capture the actual meeting.
