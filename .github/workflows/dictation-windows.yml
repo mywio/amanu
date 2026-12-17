@@ -48,7 +48,7 @@ jobs:
           dotnet test windows/tests/Amanu.Live.Tests/Amanu.Live.Tests.csproj
           --configuration Release --no-build --filter FullyQualifiedName~DictationNativeAbiTests
       - name: Upload review build
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: Amanu-dictation-Windows-x64-review
           path: ${{ runner.temp }}/amanu-dictation/**

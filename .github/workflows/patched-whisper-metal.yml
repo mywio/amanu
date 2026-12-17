@@ -59,7 +59,7 @@ jobs:
       - name: Build reviewed binary from pinned upstream source and patch
         run: bash scripts/build-patched-whisper-xcframework.sh "$RUNNER_TEMP/whisper-metal"
       - name: Archive checksum-pinned XCFramework
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: whisper-b5130-metal-teardown-p2
           path: ${{ runner.temp }}/whisper-metal/
