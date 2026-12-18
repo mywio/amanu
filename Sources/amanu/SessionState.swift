@@ -80,6 +80,12 @@ enum SessionState {
     /// writers amending different keys both land; before, each wrote back the
     /// copy it had read, and the later one erased the earlier one's keys.
     static func amend(_ dir: URL, with fields: [String: Any?]) throws {
+        try modify(dir) { json in
+            for (key, value) in fields { json[key] = value }
+        }
+    }
+
+    static func modify(_ dir: URL, _ edit: (inout [String: Any]) -> Void) throws {
         let url = dir.appendingPathComponent("meta.json")
         try SessionLock.withLock(dir) {
             // A missing or unparsable meta.json is not recreated from the
@@ -87,9 +93,7 @@ enum SessionState {
             // a session with no audio, and the recording's own record of
             // itself is worth more than the note being added to it.
             guard var json = read(dir) else { throw StateError.unreadable(url) }
-            for (key, value) in fields {
-                if let value { json[key] = value } else { json.removeValue(forKey: key) }
-            }
+            edit(&json)
             do {
                 let data = try JSONSerialization.data(
                     withJSONObject: json, options: [.prettyPrinted, .sortedKeys])
