@@ -109,6 +109,10 @@ final class RecordingSession {
     /// is deliberate silence.
     private var pausedFor: TimeInterval = 0
     private var pausedSince: Date?
+    private var pauses: [[String: Int]] = []
+    let live = LiveTranscriptionCoordinator()
+    var displayName: String { title ?? dir.lastPathComponent }
+    var switched = false
 
     private static let folderFormat: DateFormatter = {
         let f = DateFormatter()
@@ -326,6 +330,7 @@ final class RecordingSession {
         ]
         if let title { meta["title"] = title }
         meta.merge(context.metaFields) { current, _ in current }
+        if !pauses.isEmpty { meta["recording_pauses"] = pauses }
         if pausedFor > 0 { meta["paused_seconds"] = Int(pausedFor) }
         if !trackEverStalled.isEmpty { meta["stalled_tracks"] = trackEverStalled.sorted() }
         if meetingMicState != nil { meta["meeting_mic_intervals"] = muteIntervals(ended: ended) }
@@ -445,13 +450,21 @@ final class RecordingSession {
         guard !isPaused else { return }
         isPaused = true
         pausedSince = Date()
+        progress.tick(paused: true)
+        installLiveAudioSinks(mic: nil, system: nil)
         applyTrackMutes()
     }
 
     func resume() {
         guard isPaused else { return }
         isPaused = false
-        if let since = pausedSince { pausedFor += Date().timeIntervalSince(since) }
+        if let since = pausedSince {
+            let now = Date()
+            pausedFor += now.timeIntervalSince(since)
+            let origin = meetingMicOrigin
+            pauses.append(["start_ms": max(0, Int(since.timeIntervalSince(origin) * 1000)),
+                           "end_ms": max(0, Int(now.timeIntervalSince(origin) * 1000))])
+        }
         pausedSince = nil
         applyTrackMutes()
     }
@@ -898,7 +911,7 @@ final class RecordingSession {
     private func followCallApp(now: Date) {
         let settings = Config.autoRecord()
         let holders = MicActivityMonitor.check(callApps: settings.callApps, ignoring: settings.ignoreApps)
-        if trigger != .manual, !holders.families.isEmpty,
+        if !switched, trigger != .manual, !holders.families.isEmpty,
            let target = MeetingMicTarget(families: holders.families, link: context.link),
            target != micTarget {
             muteTask?.cancel()
@@ -912,7 +925,7 @@ final class RecordingSession {
             // A second call app joining the session counts too: clicking a Zoom
             // link during a browser call is an ordinary thing to do, and the
             // far-end track shouldn't go quiet because of it.
-            let families = Array(Set(tapFamilies).union(holders.families)).sorted()
+            let families = switched ? tapFamilies : Array(Set(tapFamilies).union(holders.families)).sorted()
             if families != tapFamilies { tapFamilies = families }
             system.refresh(scope: .apps(tapFamilies))
         }

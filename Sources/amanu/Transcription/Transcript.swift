@@ -14,6 +14,14 @@ struct Transcript: Codable {
     let model: String
     let created_at: String
     let segments: [Segment]
+    struct Pause: Codable {
+        let start_ms: Int
+        let end_ms: Int
+        var label: String {
+            "[\(Transcript.markerClock(start_ms))–\(Transcript.markerClock(end_ms))] Recording paused · no audio captured"
+        }
+    }
+    var recording_pauses: [Pause]? = nil
     var meeting_mic_intervals: [MeetingMicInterval]? = nil
 
     /// Render transcript.md, then write transcript.json as the completion
@@ -59,6 +67,7 @@ struct Transcript: Codable {
                     text: $0.text
                 )
             },
+            recording_pauses: recording_pauses,
             meeting_mic_intervals: meeting_mic_intervals
         )
     }
@@ -78,9 +87,15 @@ struct Transcript: Codable {
             Paragraph(speaker: names?.name(for: $0.speaker) ?? $0.speaker,
                       start_ms: $0.start_ms, end_ms: $0.end_ms, text: $0.text)
         }
+        var pauses = (recording_pauses ?? []).makeIterator()
+        var pause = pauses.next()
         var markers = (meeting_mic_intervals ?? []).makeIterator()
         var marker = markers.next()
         func emitMarkers(through time: Int) {
+            while let gap = pause, gap.start_ms <= time {
+                lines += ["*\(gap.label)*", ""]
+                pause = pauses.next()
+            }
             while let current = marker, current.start_ms <= time {
                 let range = Self.markerClock(current.start_ms) + "–" + Self.markerClock(current.end_ms)
                 lines += ["*[\(range)] \(current.marker)*", ""]
