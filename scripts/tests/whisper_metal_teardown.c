@@ -19,7 +19,17 @@ static void report(enum ggml_log_level level, const char *text, void *context) {
 }
 
 int main(int argc, char **argv) {
-    ggml_log_set(report, NULL);
+#if !defined(__arm64__) || !defined(__APPLE__)
+    fputs("FAIL: native Apple Silicon required\n", stderr);
+    return 77;
+#else
+    if (__builtin_available(macOS 15.0, *)) {
+        ggml_log_set(report, NULL);
+    } else {
+        fputs("FAIL: macOS 15 or newer required\n", stderr);
+        return 77;
+    }
+#endif
     ggml_backend_t backend = ggml_backend_metal_init();
     if (!backend) {
         fprintf(stderr, "FAIL: no Metal device on this CI runner\n");

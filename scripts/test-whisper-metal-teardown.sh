@@ -46,9 +46,12 @@ for mode in --clean --leak; do
       continue
     fi
     grep -Eq '[1-9][0-9]* residency set\(s\) still registered at teardown' "$log"
-  elif grep -q 'still registered at teardown' "$log"; then
-    echo "Unexpected live residency sets after clean shutdown" >&2
-    exit 1
+  else
+    grep -Fxq 'clean Metal buffer shutdown' "$log"
+    if grep -q 'still registered at teardown' "$log"; then
+      echo "Unexpected live residency sets after clean shutdown" >&2
+      exit 1
+    fi
   fi
 done
 echo "PASS: clean and leaked Metal buffers exited with residency enabled"
