@@ -32,6 +32,7 @@ final class RecordingsWindow: NSObject {
     private let table = NSTableView()
     private let scroll = NSScrollView()
 
+    private let titleSearch = NSSearchField()
     private let detailTitle = NSTextField(labelWithString: "")
     private let openingLabel = NSTextField(labelWithString: "")
     private let speakersStack = NSStackView()
@@ -215,7 +216,12 @@ final class RecordingsWindow: NSObject {
         rootPath.lineBreakMode = .byTruncatingMiddle
         rootPath.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rootPath.toolTip = root.path
-        let toolbar = NSStackView(views: [importButton, openRootButton, NSView(), rootPath])
+        titleSearch.placeholderString = "Find meeting"
+        titleSearch.target = self
+        titleSearch.action = #selector(findMeeting)
+        titleSearch.widthAnchor.constraint(equalToConstant: 155).isActive = true
+        let titles = NSButton(title: "Titles…", target: self, action: #selector(editTitle))
+        let toolbar = NSStackView(views: [importButton, openRootButton, titles, titleSearch, NSView(), rootPath])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
         toolbar.heightAnchor.constraint(equalTo: importButton.heightAnchor).isActive = true
@@ -383,6 +389,55 @@ final class RecordingsWindow: NSObject {
     /// transcript, and on the main thread that was a window that stopped
     /// answering for as long as the archive took to read — on every opening,
     /// every rename and every delete, and growing with every meeting kept.
+    @objc private func findMeeting() { reload() }
+
+    @objc private func editTitle() {
+        let alert = NSAlert()
+        alert.messageText = "Meeting titles"
+        let mode = NSPopUpButton(frame: .zero, pullsDown: false)
+        mode.addItems(withTitles: ["Off", "Suggest only", "Automatically rename untitled meetings"])
+        mode.selectItem(at: MeetingTitle.mode.rawValue)
+        let stack = NSStackView(views: [NSTextField(labelWithString: "After each final summary"), mode])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        let item = selected
+        let field = NSTextField(string: item?.title ?? "")
+        field.placeholderString = item?.name
+        let meta = item.flatMap { SessionState.read($0.dir) }
+        let suggestion = meta?["suggested_title"] as? String
+        let previous = meta?["previous_title"] as? String
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        if let item {
+            stack.addArrangedSubview(field)
+            field.widthAnchor.constraint(equalToConstant: 360).isActive = true
+            if let suggestion {
+                stack.addArrangedSubview(NSTextField(wrappingLabelWithString: suggestion))
+                alert.addButton(withTitle: "Use suggestion")
+            }
+            if let previous {
+                stack.addArrangedSubview(NSTextField(labelWithString: "Previous: " + (previous.isEmpty ? item.name : previous)))
+                alert.addButton(withTitle: "Restore")
+            }
+        }
+        stack.frame.size = stack.fittingSize
+        alert.accessoryView = stack
+        let result = alert.runModal()
+        guard result != .alertSecondButtonReturn else { return }
+        UserDefaults.standard.set(mode.indexOfSelectedItem, forKey: MeetingTitle.key)
+        guard let item else { return }
+        var value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result == .alertFirstButtonReturn {
+            guard !value.isEmpty, value != item.title else { return }
+        } else if result == .alertThirdButtonReturn, let suggestion {
+            value = suggestion
+        } else if let previous { value = previous }
+        do {
+            try SessionState.modify(item.dir) { MeetingTitle.change(&$0, to: value.isEmpty ? nil : value) }
+            reload()
+        } catch { NSAlert(error: error).runModal() }
+    }
+
     private func reload() {
         scans += 1
         let generation = scans
@@ -416,7 +471,8 @@ final class RecordingsWindow: NSObject {
 
     private func show(_ found: [SessionInventory.Item]) {
         let previous = selected?.dir
-        items = found
+        let query = titleSearch.stringValue
+        items = found.filter { query.isEmpty || ($0.title ?? $0.name).localizedCaseInsensitiveContains(query) }
         table.reloadData()
         if let previous, let row = items.firstIndex(where: { $0.dir == previous }) {
             table.selectRowIndexes([row], byExtendingSelection: false)
