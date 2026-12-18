@@ -90,3 +90,15 @@ With the patched framework linked into the app:
 
 Do not merge the dependency upgrade solely because the unit tests are green:
 the crash is a native process-exit behavior.
+
+### Reviewing a p2 candidate
+
+The candidate workflow checks SHA-256 and the SwiftPM checksum, runs the
+native clean and leaked-buffer processes, then rechecks the archive before
+upload. Keep the archive together with its checksums, source-revision.txt
+and teardown.log. For pull requests the revision identifies the tested merge
+commit. A runner without usable Metal fails the job before upload.
+
+The bundled p1 check only establishes process exit. A p2 candidate also
+needs a positive residency count in the leak case. Publishing the validated
+archive and updating the dependency pin remain separate release steps.
