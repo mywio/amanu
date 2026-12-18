@@ -861,7 +861,12 @@ final class AppController {
                 enabled: liveEnabled,
                 language: liveLanguage,
                 update: { [weak self] snapshot in
-                    Task { @MainActor in self?.showLive(snapshot) }
+                    Task { @MainActor in
+                        guard let self, self.session === newSession else { return }
+                        newSession.progress.entries = snapshot.entries
+                        newSession.progress.available = snapshot.status == .live
+                        self.showLive(snapshot)
+                    }
                 },
                 // The sinks arrive when Nemotron starts consuming, which is
                 // several seconds after the recording began. Only the session
@@ -895,6 +900,8 @@ final class AppController {
             "○ stopped (\(reason)) · \(Self.format(duration)) · \(session.dir.path)\n".utf8
         ))
         self.session = nil
+        window.progress = nil
+        window.refreshProgress(paused: true)
         present(.idle, elapsed: nil)
         if settingsBuilt { settings.recordingDidFinish() }
         adoptPendingRoot()
@@ -923,6 +930,7 @@ final class AppController {
             return
         }
 
+        session.progress.request("Final")
         let dir = session.dir
         // A folder whose meta.json could not be written is not a session yet:
         // queued, it failed at once for want of one and put a "transcription
@@ -1098,7 +1106,10 @@ final class AppController {
         let decision = autoRecord.enabled ? autoRecord.lastDecision : nil
         menuBar.updateAutoRecord(enabled: autoRecord.enabled, decision: decision)
         window.updateAutoRecord(enabled: autoRecord.enabled, decision: decision)
+        window.progress = session?.progress
         guard let session else { return }
+        session.progress.tick(paused: session.isPaused)
+        window.refreshProgress(paused: session.isPaused)
         present(
             session.isPaused ? .paused : .recording,
             elapsed: Self.format(Date().timeIntervalSince(session.startedAt))

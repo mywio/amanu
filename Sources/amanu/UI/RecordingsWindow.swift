@@ -281,7 +281,8 @@ final class RecordingsWindow: NSObject {
         versionSelector.target = self
         versionSelector.action = #selector(versionSelected(_:))
         versionSelector.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let detail = NSStackView(views: [detailTitle, versionSelector, detailTabs, processingButtons, busyLabel])
+        let progress = NSButton(title: "Progress updates…", target: self, action: #selector(progressHistory))
+        let detail = NSStackView(views: [detailTitle, progress, versionSelector, detailTabs, processingButtons, busyLabel])
         detail.orientation = .vertical
         detail.distribution = .fill
         detail.alignment = .leading
@@ -429,6 +430,10 @@ final class RecordingsWindow: NSObject {
     @objc private func versionSelected(_ sender: NSPopUpButton) {
         versionKey = selectedVersion.map(key)
         showDetail()
+    }
+
+    @objc private func progressHistory() {
+        if let selected { MeetingUpdates.show(selected.dir) }
     }
 
     private func showDetail() {
