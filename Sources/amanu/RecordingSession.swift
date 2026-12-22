@@ -47,6 +47,7 @@ final class RecordingSession {
     }
 
     let dir: URL
+    lazy var progress = MeetingUpdates(dir: dir, now: startedAt)
     let startedAt = Date()
     /// What we knew about the meeting when it started: calendar title, the app
     /// holding the microphone, attendees, link. Shapes the folder name and

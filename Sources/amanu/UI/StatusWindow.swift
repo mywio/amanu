@@ -47,6 +47,22 @@ final class StatusWindow {
         checkboxWithTitle: localised("Record meetings automatically", "Записывать встречи автоматически"),
         target: nil, action: nil)
     private let decisionLabel = NSTextField(labelWithString: "")
+    weak var progress: MeetingUpdates?
+    private let immediate = NSButton(title: localised("Summarise now", "Создать сводку"), target: nil, action: nil)
+    private let nextUpdate = NSTextField(labelWithString: "")
+
+    @objc private func summarise() { progress?.manual(); refreshProgress(paused: false) }
+    @objc private func configureUpdates() { progress?.configure() }
+    @objc private func history() { if let progress { MeetingUpdates.show(progress.dir) } }
+
+    func refreshProgress(paused: Bool) {
+        immediate.isEnabled = progress != nil && !paused && progress?.busy != true
+        immediate.title = progress?.busy == true ? localised("Summarising…", "Составляю сводку…") :
+            (progress?.canRetry == true ? localised("Retry", "Повторить") : localised("Summarise now", "Создать сводку"))
+        let due = progress?.cadence.due.map { localised("Next ", "Следующая в ") + MeetingUpdates.clock($0) } ?? ""
+        nextUpdate.stringValue = paused ? "" : [due, progress?.status ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
     private let liveCheckbox = NSButton(
         checkboxWithTitle: localised("Live transcript", "Расшифровка на лету"),
         target: nil, action: nil)
@@ -182,7 +198,14 @@ final class StatusWindow {
         let liveHeader = NSStackView(views: [liveCheckbox, NSView(), liveStatus, liveReveal])
         liveHeader.orientation = .horizontal
         liveHeader.spacing = 8
-        liveSection.setViews([liveHeader, liveScroll], in: .top)
+        immediate.target = self
+        immediate.action = #selector(summarise)
+        immediate.isEnabled = false
+        let controls = NSStackView(views: [immediate,
+            NSButton(title: localised("Interval…", "Интервал…"), target: self, action: #selector(configureUpdates)),
+            NSButton(title: localised("History", "История"), target: self, action: #selector(history))])
+        nextUpdate.font = .systemFont(ofSize: 11)
+        liveSection.setViews([liveHeader, controls, nextUpdate, liveScroll], in: .top)
         liveSection.orientation = .vertical
         liveSection.alignment = .leading
         liveSection.spacing = 6
