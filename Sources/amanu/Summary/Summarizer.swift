@@ -204,9 +204,11 @@ enum Summarizer {
     /// segment, timestamps dropped — they cost tokens and add nothing to a
     /// summary.
     private static func plainText(_ transcript: Transcript) -> String {
-        transcript.segments
-            .map { "\($0.speaker): \($0.text)" }
-            .joined(separator: "\n")
+        var lines = transcript.segments.map { ($0.start_ms, "\($0.speaker): \($0.text)") }
+        for gap in transcript.recording_pauses ?? [] {
+            lines.append((gap.start_ms, gap.label + ". Never infer events during this gap."))
+        }
+        return lines.sorted { $0.0 < $1.0 }.map { $0.1 }.joined(separator: "\n")
     }
 
     /// Split on line boundaries so a chunk never ends mid-sentence.

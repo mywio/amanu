@@ -360,6 +360,10 @@ actor TranscriptionCoordinator {
 
         var meta = try SessionMeta.read(from: dir)
         let muteIntervals = meta.meetingMicIntervals
+        let pauses = (SessionState.value(dir, "recording_pauses") as? [[String: Int]])?.compactMap { row -> Transcript.Pause? in
+            guard let start = row["start_ms"], let end = row["end_ms"], end >= start else { return nil }
+            return Transcript.Pause(start_ms: start, end_ms: end)
+        }
         let engine: TranscriptionEngine
         if let given { engine = given } else { engine = try await engines.engine(for: dir) }
         current = engine
@@ -433,6 +437,11 @@ actor TranscriptionCoordinator {
                     muteIntervals.contains { $0.start_ms <= segment.start_ms && $0.end_ms >= segment.end_ms }
             }
         }
+        if let pauses {
+            merged.removeAll { segment in
+                pauses.contains { $0.start_ms <= segment.start_ms && $0.end_ms >= segment.end_ms }
+            }
+        }
         guard muteIntervals?.isEmpty == false || merged.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             throw EmptyTranscript()
         }
@@ -444,6 +453,7 @@ actor TranscriptionCoordinator {
             model: engine.model,
             created_at: created.string(from: Date()),
             segments: merged,
+            recording_pauses: pauses,
             meeting_mic_intervals: muteIntervals
         )
         try TranscriptVersions.commit(transcript, to: dir)

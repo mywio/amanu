@@ -274,7 +274,11 @@ final class AppController {
     /// runs.
     private var sweeps: SweepScheduler!
     private var mediaImport: MediaImportCoordinator
-    private let liveTranscription = LiveTranscriptionCoordinator()
+    private var parked: RecordingSession?
+    private var offeredFamilies = Set<String>()
+    private var deciding = false
+    private var absentSince: Date?
+    private var nextCallCheck = Date.distantPast
     private let calendar: CalendarWatcher?
     private let autoRecord: AutoRecordController
     private var session: RecordingSession?
@@ -283,7 +287,7 @@ final class AppController {
     /// form, the update gate, and the quit alert) and none of them need the
     /// session.
     private var startingMeeting = false
-    var isRecording: Bool { session != nil }
+    var isRecording: Bool { session != nil || parked != nil }
     /// How long the current recording has been running, or nil when there is
     /// none. Both facts in one answer, because whoever is about to be
     /// interrupted needs the number and not just the yes.
@@ -389,6 +393,7 @@ final class AppController {
         menuBar.update(state: .idle, elapsed: nil)
         menuBar.updatesAvailable(updates.isAvailable)
 
+        window.onSwitchMeeting = { [weak self] in self?.chooseMeeting() }
         window.onToggle = { [weak self] in self?.toggle() }
         window.onTogglePause = { [weak self] in self?.togglePause() }
         window.onSetTrackMuted = { [weak self] track, muted in
@@ -411,7 +416,8 @@ final class AppController {
             self?.startSession(trigger: trigger, context: context) ?? false
         }
         autoRecord.stopRecording = { [weak self] reason in
-            self?.stopSession(reason: reason)
+            guard let self, self.session?.isPaused != true, !self.deciding else { return }
+            self.stopSession(reason: reason)
         }
 
         // Adopt anything a crash left behind *before* the queue scans, so a
@@ -658,6 +664,7 @@ final class AppController {
         // Keep the request here too for shutdown paths that skip that hook.
         mediaImportTask?.cancel()
         Task { [mediaImport] in await mediaImport.cancel() }
+        finishParked()
         stopSession(reason: "app-quit")
     }
 
@@ -683,12 +690,138 @@ final class AppController {
         }
     }
 
+    private func confirmAudio(_ action: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = action
+        alert.informativeText = localised("Amanu pauses recording only. Shared system audio can include both calls. Silence the other call or disconnect its audio before continuing.", "Amanu приостанавливает только запись. В системном звуке могут быть слышны оба звонка. Перед продолжением отключите звук другого звонка или отсоединитесь от его аудиоканала.")
+        alert.addButton(withTitle: localised("Cancel", "Отмена"))
+        alert.addButton(withTitle: localised("Continue", "Продолжить"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private func detectSecondCall(_ current: RecordingSession) {
+        guard !current.isPaused, !deciding, !startingMeeting,
+              Date() >= nextCallCheck else { return }
+        nextCallCheck = Date() + 5
+        let families = Set(currentContext().appFamilies)
+        if let parked {
+            let own = Set(current.context.appFamilies).subtracting(parked.context.appFamilies)
+            guard !own.isEmpty, own.isDisjoint(with: families), current.meetingMicState != .muted else {
+                absentSince = nil
+                return
+            }
+            absentSince = absentSince ?? Date()
+            if let absentSince, Date().timeIntervalSince(absentSince) >= 10 {
+                self.absentSince = Date.distantFuture
+                deciding = true
+                defer { deciding = false }
+                let alert = NSAlert()
+                alert.messageText = localised("Has \(current.displayName) ended?", "Встреча «\(current.displayName)» завершилась?")
+                alert.informativeText = localised("The call app released the microphone. Finishing will leave the other meeting paused.", "Приложение для звонков перестало использовать микрофон. Если завершить эту встречу, запись другой останется на паузе.")
+                alert.addButton(withTitle: localised("Keep recording", "Продолжить запись"))
+                alert.addButton(withTitle: localised("Finish meeting", "Завершить встречу"))
+                if alert.runModal() == .alertSecondButtonReturn, self.session === current { stopSession() }
+            }
+            return
+        }
+        absentSince = nil
+        offeredFamilies.formIntersection(families)
+        let known = Set(current.context.appFamilies)
+        let extra = families.subtracting(known)
+        guard !known.isDisjoint(with: families), !extra.subtracting(offeredFamilies).isEmpty else { return }
+        offeredFamilies.formUnion(extra)
+        chooseMeeting()
+    }
+
+    private func chooseMeeting() {
+        guard let current = session, !deciding else { return }
+        deciding = true
+        defer { deciding = false }
+        absentSince = nil
+        if let other = parked {
+            let alert = NSAlert()
+            alert.messageText = localised("Paused · ", "Пауза · ") + other.displayName
+            alert.informativeText = localised("Switching will pause \(current.displayName).", "При переключении запись встречи «\(current.displayName)» будет приостановлена.")
+            alert.addButton(withTitle: localised("Cancel", "Отмена"))
+            alert.addButton(withTitle: localised("Switch", "Переключиться"))
+            alert.addButton(withTitle: localised("Finish paused meeting", "Завершить встречу на паузе"))
+            let choice = alert.runModal()
+            guard session === current, parked === other else { return }
+            if choice == .alertThirdButtonReturn { finishParked(); return }
+            guard choice == .alertSecondButtonReturn, confirmAudio(localised("Resume \(other.displayName)", "Возобновить запись встречи «\(other.displayName)»")),
+                  session === current, parked === other else { return }
+            current.pause()
+            rewireLive(false)
+            parked = current
+            session = other
+            restorePaused(other)
+            other.resume()
+            rewireLive(Config.liveTranscriptionEnabled())
+        } else {
+            guard confirmAudio(localised(
+                "Pause \(current.displayName) and start another meeting?",
+                "Приостановить запись встречи «\(current.displayName)» и начать другую встречу?")),
+                  session === current else { return }
+            let observed = currentContext()
+            let extra = observed.appFamilies.filter { !current.context.appFamilies.contains($0) }
+            let context = MeetingContext(appFamilies: extra.isEmpty ? observed.appFamilies : extra)
+            current.switched = true
+            current.pause()
+            rewireLive(false)
+            parked = current
+            session = nil
+            autoRecord.noteManualStart()
+            if startSession(trigger: .manual, context: context) {
+                session?.switched = true
+            } else {
+                parked = nil
+                session = current
+                restorePaused(current)
+            }
+        }
+        tick()
+    }
+
+    private func restorePaused(_ meeting: RecordingSession) {
+        window.updateLive(.init(isRecording: true, isEnabled: false,
+                                entries: meeting.progress.entries, status: .paused))
+        tick()
+    }
+
+    private func offerResume(_ meeting: RecordingSession) {
+        guard session === meeting, meeting.isPaused, parked == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = localised("Paused · ", "Пауза · ") + meeting.displayName
+        alert.addButton(withTitle: localised("Keep paused", "Оставить на паузе"))
+        alert.addButton(withTitle: localised("Resume meeting", "Возобновить встречу"))
+        alert.addButton(withTitle: localised("Finish meeting", "Завершить встречу"))
+        let choice = alert.runModal()
+        guard session === meeting, meeting.isPaused else { return }
+        if choice == .alertSecondButtonReturn { togglePause() }
+        if choice == .alertThirdButtonReturn { stopSession() }
+    }
+
+    private func finishParked() {
+        guard let meeting = parked else { return }
+        parked = nil
+        let saved = meeting.stop(reason: "finished-paused")
+        meeting.progress.request("Final")
+        Task { [transcription] in
+            await meeting.live.finishRecording()
+            if saved { await transcription.enqueue(meeting.dir) }
+        }
+    }
+
     private func togglePause() {
         guard let session else { return }
         if session.isPaused {
+            if session.switched && !confirmAudio(localised("Resume \(session.displayName)", "Возобновить запись встречи «\(session.displayName)»")) { return }
+            guard self.session === session else { return }
             session.resume()
+            rewireLive(Config.liveTranscriptionEnabled())
         } else {
             session.pause()
+            rewireLive(false)
         }
         tick()
     }
@@ -765,8 +898,9 @@ final class AppController {
         // flight is rejected by the coordinator's epoch check.
         session.installLiveAudioSinks(mic: nil, system: nil)
         let language = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguage())
-        Task { [liveTranscription] in
-            await liveTranscription.setEnabled(enabled, language: language)
+        let enable = enabled && !session.isPaused
+        Task { [liveTranscription = session.live] in
+            await liveTranscription.setEnabled(enable, language: language)
         }
     }
 
@@ -822,7 +956,7 @@ final class AppController {
                 .reason: .text(Analytics.reason(for: error).rawValue),
             ])
             FileHandle.standardError.write(Data("recording start failed: \(error)\n".utf8))
-            if settingsBuilt { settings.recordingDidFinish() }
+            if settingsBuilt && parked == nil { settings.recordingDidFinish() }
             // A manual start failure must be visible even if notifications
             // are disabled. A beep with an unchanged Start button otherwise
             // looks like an unresponsive app instead of a capture error.
@@ -849,14 +983,14 @@ final class AppController {
             return false
         }
 
-        recordingActivity = ProcessInfo.processInfo.beginActivity(
+        recordingActivity = recordingActivity ?? ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled],
             reason: "amanu is recording a meeting")
 
         guard let newSession = session else { return true }
         let liveEnabled = Config.liveTranscriptionEnabled()
         let liveLanguage = LiveTranscriptionLanguage.prompt(for: Config.transcriptionLanguage())
-        Task { [weak self, liveTranscription] in
+        Task { [weak self, liveTranscription = newSession.live] in
             await liveTranscription.beginRecording(
                 enabled: liveEnabled,
                 language: liveLanguage,
@@ -873,7 +1007,7 @@ final class AppController {
                 // that asked for them may have them.
                 attach: { [weak self] sinks in
                     Task { @MainActor in
-                        guard let self, self.session === newSession else { return }
+                        guard let self, self.session === newSession, !newSession.isPaused else { return }
                         newSession.installLiveAudioSinks(
                             mic: sinks?.mic, system: sinks?.system)
                     }
@@ -888,11 +1022,12 @@ final class AppController {
     private static let startFailedBanner = "recording-start-failed"
 
     private func stopSession(reason: String = "manual") {
-        if let recordingActivity {
+        if parked == nil, let recordingActivity {
             ProcessInfo.processInfo.endActivity(recordingActivity)
             self.recordingActivity = nil
         }
         guard let session else { return }
+        let liveTranscription = session.live
         session.installLiveAudioSinks(mic: nil, system: nil)
         let finished = session.stop(reason: reason)
         let duration = Date().timeIntervalSince(session.startedAt)
@@ -902,11 +1037,18 @@ final class AppController {
         self.session = nil
         window.progress = nil
         window.refreshProgress(paused: true)
-        present(.idle, elapsed: nil)
-        if settingsBuilt { settings.recordingDidFinish() }
-        adoptPendingRoot()
-        // If Sparkle was told to wait for this recording, it has waited.
-        updates.recordingDidFinish()
+        if let paused = parked {
+            parked = nil
+            self.session = paused
+            restorePaused(paused)
+            Task { @MainActor [weak self] in self?.offerResume(paused) }
+        } else {
+            window.meetings(active: nil, parked: nil)
+            present(.idle, elapsed: nil)
+            if settingsBuilt { settings.recordingDidFinish() }
+            adoptPendingRoot()
+            updates.recordingDidFinish()
+        }
 
         // A mic that opened for a few seconds was never a meeting. Throwing
         // these away is what keeps the recordings folder worth opening — but
@@ -916,7 +1058,7 @@ final class AppController {
         // way of ending waits before it fires; what is left of the recording
         // once that wait is taken out is what gets compared.
         let settings = Config.autoRecord()
-        if AutoRecordController.shouldDiscard(
+        if !session.switched, AutoRecordController.shouldDiscard(
             trigger: session.trigger, reason: reason, duration: duration, settings: settings) {
             let meeting = duration
                 - (AutoRecordController.trailingQuiet(for: reason, settings: settings) ?? 0)
@@ -1106,8 +1248,11 @@ final class AppController {
         let decision = autoRecord.enabled ? autoRecord.lastDecision : nil
         menuBar.updateAutoRecord(enabled: autoRecord.enabled, decision: decision)
         window.updateAutoRecord(enabled: autoRecord.enabled, decision: decision)
+        window.meetings(active: session, parked: parked)
         window.progress = session?.progress
         guard let session else { return }
+        detectSecondCall(session)
+        guard self.session === session else { return }
         session.progress.tick(paused: session.isPaused)
         window.refreshProgress(paused: session.isPaused)
         present(

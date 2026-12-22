@@ -13,6 +13,23 @@ import AppKit
 /// same state. The menu bar item stays too — three ways to see one truth.
 @MainActor
 final class StatusWindow {
+    var onSwitchMeeting: (() -> Void)?
+    private let switchButton = NSButton(title: localised("Pause and start another meeting…", "Приостановить и начать другую встречу…"), target: nil, action: nil)
+    private let meetingNames = NSTextField(labelWithString: "")
+
+    @objc private func switchMeeting() { onSwitchMeeting?() }
+
+    func meetings(active: RecordingSession?, parked: RecordingSession?) {
+        switchButton.isHidden = active == nil
+        switchButton.title = parked == nil ? localised("Pause and start another meeting…", "Приостановить и начать другую встречу…") : localised("Switch or finish meeting…", "Переключить или завершить встречу…")
+        var names = [String]()
+        if let active { names.append((active.isPaused ? localised("Paused · ", "Пауза · ") : localised("Recording · ", "Запись · ")) + active.displayName) }
+        if let parked { names.append(localised("Paused · ", "Пауза · ") + parked.displayName) }
+        meetingNames.stringValue = names.joined(separator: "\n")
+        meetingNames.isHidden = names.isEmpty
+        if active != nil { growToFitContent() }
+    }
+
     var onToggle: (() -> Void)?
     var onTogglePause: (() -> Void)?
     var onSetTrackMuted: ((RecordingSession.Track, Bool) -> Void)?
@@ -247,8 +264,15 @@ final class StatusWindow {
         buttons.spacing = 8
 
         importStatus.onCancel = { [weak self] in self?.onCancelImport?() }
+        switchButton.target = self
+        switchButton.action = #selector(switchMeeting)
+        switchButton.isHidden = true
+        meetingNames.isHidden = true
+        meetingNames.maximumNumberOfLines = 2
+        meetingNames.lineBreakMode = .byTruncatingTail
+        meetingNames.widthAnchor.constraint(lessThanOrEqualToConstant: 300).isActive = true
         rows.setViews([
-            header, meetingMicLabel, configProblemLabel, transcriptionLabel, buttons, muteRow, autoRecordCheckbox, decisionLabel,
+            header, meetingMicLabel, configProblemLabel, transcriptionLabel, buttons, meetingNames, switchButton, muteRow, autoRecordCheckbox, decisionLabel,
             importStatus, importButton, openFolder, manage, liveSection,
         ], in: .top)
         rows.orientation = .vertical
