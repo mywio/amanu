@@ -281,7 +281,7 @@ final class RecordingsWindow: NSObject {
         versionSelector.target = self
         versionSelector.action = #selector(versionSelected(_:))
         versionSelector.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let progress = NSButton(title: "Progress updates…", target: self, action: #selector(progressHistory))
+        let progress = NSButton(title: localised("Progress updates…", "Сводки…"), target: self, action: #selector(progressHistory))
         let detail = NSStackView(views: [detailTitle, progress, versionSelector, detailTabs, processingButtons, busyLabel])
         detail.orientation = .vertical
         detail.distribution = .fill

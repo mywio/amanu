@@ -693,9 +693,9 @@ final class AppController {
     private func confirmAudio(_ action: String) -> Bool {
         let alert = NSAlert()
         alert.messageText = action
-        alert.informativeText = "Amanu pauses recording only. Shared system audio can include both calls. Silence the other call or disconnect its audio before continuing."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Continue")
+        alert.informativeText = localised("Amanu pauses recording only. Shared system audio can include both calls. Silence the other call or disconnect its audio before continuing.", "Amanu приостанавливает только запись. В системном звуке могут быть слышны оба звонка. Перед продолжением отключите звук другого звонка или отсоединитесь от его аудиоканала.")
+        alert.addButton(withTitle: localised("Cancel", "Отмена"))
+        alert.addButton(withTitle: localised("Continue", "Продолжить"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -716,10 +716,10 @@ final class AppController {
                 deciding = true
                 defer { deciding = false }
                 let alert = NSAlert()
-                alert.messageText = "Has " + current.displayName + " ended?"
-                alert.informativeText = "The call app released the microphone. Finishing will leave the other meeting paused."
-                alert.addButton(withTitle: "Keep recording")
-                alert.addButton(withTitle: "Finish meeting")
+                alert.messageText = localised("Has \(current.displayName) ended?", "Встреча «\(current.displayName)» завершилась?")
+                alert.informativeText = localised("The call app released the microphone. Finishing will leave the other meeting paused.", "Приложение для звонков перестало использовать микрофон. Если завершить эту встречу, запись другой останется на паузе.")
+                alert.addButton(withTitle: localised("Keep recording", "Продолжить запись"))
+                alert.addButton(withTitle: localised("Finish meeting", "Завершить встречу"))
                 if alert.runModal() == .alertSecondButtonReturn, self.session === current { stopSession() }
             }
             return
@@ -740,15 +740,15 @@ final class AppController {
         absentSince = nil
         if let other = parked {
             let alert = NSAlert()
-            alert.messageText = "Paused · " + other.displayName
-            alert.informativeText = "Switching will pause " + current.displayName + "."
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Switch")
-            alert.addButton(withTitle: "Finish paused meeting")
+            alert.messageText = localised("Paused · ", "Пауза · ") + other.displayName
+            alert.informativeText = localised("Switching will pause \(current.displayName).", "При переключении запись встречи «\(current.displayName)» будет приостановлена.")
+            alert.addButton(withTitle: localised("Cancel", "Отмена"))
+            alert.addButton(withTitle: localised("Switch", "Переключиться"))
+            alert.addButton(withTitle: localised("Finish paused meeting", "Завершить встречу на паузе"))
             let choice = alert.runModal()
             guard session === current, parked === other else { return }
             if choice == .alertThirdButtonReturn { finishParked(); return }
-            guard choice == .alertSecondButtonReturn, confirmAudio("Resume " + other.displayName),
+            guard choice == .alertSecondButtonReturn, confirmAudio(localised("Resume \(other.displayName)", "Возобновить запись встречи «\(other.displayName)»")),
                   session === current, parked === other else { return }
             current.pause()
             rewireLive(false)
@@ -758,7 +758,9 @@ final class AppController {
             other.resume()
             rewireLive(Config.liveTranscriptionEnabled())
         } else {
-            guard confirmAudio("Pause " + current.displayName + " and start another meeting?"),
+            guard confirmAudio(localised(
+                "Pause \(current.displayName) and start another meeting?",
+                "Приостановить запись встречи «\(current.displayName)» и начать другую встречу?")),
                   session === current else { return }
             let observed = currentContext()
             let extra = observed.appFamilies.filter { !current.context.appFamilies.contains($0) }
@@ -789,10 +791,10 @@ final class AppController {
     private func offerResume(_ meeting: RecordingSession) {
         guard session === meeting, meeting.isPaused, parked == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "Paused · " + meeting.displayName
-        alert.addButton(withTitle: "Keep paused")
-        alert.addButton(withTitle: "Resume meeting")
-        alert.addButton(withTitle: "Finish meeting")
+        alert.messageText = localised("Paused · ", "Пауза · ") + meeting.displayName
+        alert.addButton(withTitle: localised("Keep paused", "Оставить на паузе"))
+        alert.addButton(withTitle: localised("Resume meeting", "Возобновить встречу"))
+        alert.addButton(withTitle: localised("Finish meeting", "Завершить встречу"))
         let choice = alert.runModal()
         guard session === meeting, meeting.isPaused else { return }
         if choice == .alertSecondButtonReturn { togglePause() }
@@ -813,7 +815,7 @@ final class AppController {
     private func togglePause() {
         guard let session else { return }
         if session.isPaused {
-            if session.switched && !confirmAudio("Resume " + session.displayName) { return }
+            if session.switched && !confirmAudio(localised("Resume \(session.displayName)", "Возобновить запись встречи «\(session.displayName)»")) { return }
             guard self.session === session else { return }
             session.resume()
             rewireLive(Config.liveTranscriptionEnabled())

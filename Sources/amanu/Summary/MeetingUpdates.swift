@@ -40,6 +40,15 @@ final class MeetingUpdates {
         let kind: String
         let lines: [Line]
         var summary: String?
+
+        var kindLabel: String {
+            switch kind {
+            case "Manual": return localised("Manual", "Вручную")
+            case "Scheduled": return localised("Scheduled", "По расписанию")
+            case "Final": return localised("Final", "Итоговая")
+            default: return kind
+            }
+        }
     }
 
     static let preference = "meetingUpdateMinutes"
@@ -48,7 +57,13 @@ final class MeetingUpdates {
     var entries: [LiveTranscriptState.Entry] = []
     var available = false
     var busy = false
-    var status = ""
+    private(set) var status = ""
+    private(set) var canRetry: Bool = false
+
+    private func setStatus(_ message: String, canRetry: Bool = false) {
+        status = message
+        self.canRetry = canRetry
+    }
     private var history: [Report] = []
     private var covered = Set<String>()
     private var pending: [Report] = []
@@ -77,7 +92,7 @@ final class MeetingUpdates {
             counts[key, default: 0] += 1
             guard final || !block.isProvisional else { return nil }
             return Line(id: "\(key)-\(counts[key]!)",
-                        text: "[\(ms) ms] \(block.speaker.label): \(block.text)")
+                        text: "[\(ms) " + localised("ms", "мс") + "] \(block.speaker.label): \(block.text)")
         }
     }
 
@@ -93,13 +108,13 @@ final class MeetingUpdates {
         let lines = Self.lines(entries, final: final).filter { !covered.contains($0.id) }
         guard !lines.isEmpty else {
             if final { return }
-            if !available { status = "Live transcript unavailable" }
+            if !available { setStatus(localised("Live transcript unavailable", "Расшифровка в реальном времени недоступна")) }
             else if let last = history.last(where: { $0.summary != nil }) {
-                status = "No material change since " + Self.clock(last.time)
-            } else { status = "Waiting for completed speech" }
+                setStatus(localised("No material change since ", "Без существенных изменений с ") + Self.clock(last.time))
+            } else { setStatus(localised("Waiting for completed speech", "Жду окончания фразы")) }
             return
         }
-        if kind == "Scheduled", !available { status = "Live transcript unavailable"; return }
+        if kind == "Scheduled", !available { setStatus(localised("Live transcript unavailable", "Расшифровка в реальном времени недоступна")); return }
         pending.append(Report(time: now, kind: kind, lines: lines))
         guard !busy else { return }
         busy = true
@@ -137,11 +152,11 @@ final class MeetingUpdates {
                     }
                 }
             }
-            guard let answer else { status = "Update failed · Retry"; continue }
+            guard let answer else { setStatus(localised("Update failed · Retry", "Не удалось составить сводку · Повторить"), canRetry: true); continue }
             history[history.count - 1].summary = answer
             guard save() else { history[history.count - 1].summary = nil; continue }
             covered.formUnion(lines.map(\.id))
-            status = "Updated " + Self.clock(request.time)
+            setStatus(localised("Updated ", "Обновлено в ") + Self.clock(request.time))
         }
         busy = false
     }
@@ -150,7 +165,7 @@ final class MeetingUpdates {
         do {
             try JSONEncoder().encode(history).write(to: Self.file(dir), options: .atomic)
             return true
-        } catch { status = "Save failed · Retry"; return false }
+        } catch { setStatus(localised("Save failed · Retry", "Не удалось сохранить · Повторить"), canRetry: true); return false }
     }
 
     static func file(_ dir: URL) -> URL { dir.appendingPathComponent("progress.json") }
@@ -159,56 +174,58 @@ final class MeetingUpdates {
     func manual() {
         if !approved {
             let alert = NSAlert()
-            alert.messageText = "Summarise live speech?"
+            alert.messageText = localised("Summarise live speech?", "Составить сводку по текущей расшифровке?")
             alert.informativeText = Self.notice
-            alert.addButton(withTitle: "Summarise now")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: localised("Summarise now", "Создать сводку"))
+            alert.addButton(withTitle: localised("Cancel", "Отмена"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             approved = true
         }
         request("Manual")
     }
 
-    static let notice = "Requires live transcription. Excerpts are saved locally and sent to your configured summary provider, which may use cloud services. Sharing is manual."
+    static var notice: String {
+        return localised("Requires live transcription. Excerpts are saved locally and sent to your configured summary provider, which may use cloud services. Sharing is manual.", "Нужна расшифровка в реальном времени. Фрагменты сохраняются на этом компьютере и передаются выбранному сервису составления сводок. Он может использовать облачные службы. Поделиться сводкой можно вручную.")
+    }
 
     func configure() {
         let alert = NSAlert()
-        alert.messageText = "Progress updates"
-        alert.informativeText = Self.notice + "\nChoose or type minutes. Use 0 to stop."
+        alert.messageText = localised("Progress updates", "Сводки")
+        alert.informativeText = Self.notice + localised("\nChoose or type minutes. Use 0 to stop.", "\nВыберите или введите интервал в минутах. Чтобы отключить сводки, введите 0.")
         let interval = NSComboBox(frame: NSRect(x: 0, y: 0, width: 160, height: 26))
         interval.addItems(withObjectValues: ["0", "5", "10", "15", "30"])
         interval.stringValue = String(cadence.minutes)
-        let remember = NSButton(checkboxWithTitle: "Use as default for future meetings", target: nil, action: nil)
+        let remember = NSButton(checkboxWithTitle: localised("Use as default for future meetings", "По умолчанию для следующих встреч"), target: nil, action: nil)
         let stack = NSStackView(views: [interval, remember])
         stack.orientation = .vertical
         stack.frame.size = stack.fittingSize
         alert.accessoryView = stack
-        alert.addButton(withTitle: "Apply")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: localised("Apply", "Применить"))
+        alert.addButton(withTitle: localised("Cancel", "Отмена"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        guard let value = Int(interval.stringValue), value >= 0 else { status = "Enter whole minutes"; return }
+        guard let value = Int(interval.stringValue), value >= 0 else { setStatus(localised("Enter whole minutes", "Введите целое число минут")); return }
         if remember.state == .on { UserDefaults.standard.set(value, forKey: Self.preference) }
         schedule(value)
     }
 
     func schedule(_ value: Int) {
         approved = approved || value > 0
-        status = ""
+        setStatus("")
         cadence.schedule(value, now: Date())
     }
 
     static func show(_ dir: URL) {
         let alert = NSAlert()
-        alert.messageText = "Progress updates"
+        alert.messageText = localised("Progress updates", "Сводки")
         guard let data = try? Data(contentsOf: file(dir)),
               let reports = try? JSONDecoder().decode([Report].self, from: data), !reports.isEmpty else {
-            alert.informativeText = "No saved updates yet."
+            alert.informativeText = localised("No saved updates yet.", "Сохранённых сводок пока нет.")
             alert.runModal()
             return
         }
         let menu = NSPopUpButton(frame: .zero, pullsDown: false)
         for (i, report) in reports.enumerated() {
-            menu.addItem(withTitle: "\(i + 1) · \(clock(report.time)) · \(report.kind)")
+            menu.addItem(withTitle: "\(i + 1) · \(clock(report.time)) · \(report.kindLabel)")
         }
         menu.selectItem(at: reports.count - 1)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 300))
@@ -224,11 +241,11 @@ final class MeetingUpdates {
                                      scroll.heightAnchor.constraint(equalToConstant: 300)])
         stack.frame.size = stack.fittingSize
         alert.accessoryView = stack
-        let copy = alert.addButton(withTitle: "Copy update")
-        alert.addButton(withTitle: "Close")
+        let copy = alert.addButton(withTitle: localised("Copy update", "Скопировать сводку"))
+        alert.addButton(withTitle: localised("Close", "Закрыть"))
         let display = HistorySelection { index in
             let report = reports[index]
-            text.string = (report.summary ?? "Pending or failed") + "\n\nTranscript\n" + report.lines.map(\.text).joined(separator: "\n")
+            text.string = (report.summary ?? localised("Pending or failed", "Сводка ещё не готова или произошла ошибка")) + localised("\n\nTranscript\n", "\n\nРасшифровка\n") + report.lines.map(\.text).joined(separator: "\n")
             text.scrollToBeginningOfDocument(nil)
             copy.isEnabled = report.summary != nil
         }

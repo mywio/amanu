@@ -14,17 +14,17 @@ import AppKit
 @MainActor
 final class StatusWindow {
     var onSwitchMeeting: (() -> Void)?
-    private let switchButton = NSButton(title: "Pause and start another meeting…", target: nil, action: nil)
+    private let switchButton = NSButton(title: localised("Pause and start another meeting…", "Приостановить и начать другую встречу…"), target: nil, action: nil)
     private let meetingNames = NSTextField(labelWithString: "")
 
     @objc private func switchMeeting() { onSwitchMeeting?() }
 
     func meetings(active: RecordingSession?, parked: RecordingSession?) {
         switchButton.isHidden = active == nil
-        switchButton.title = parked == nil ? "Pause and start another meeting…" : "Switch or finish meeting…"
+        switchButton.title = parked == nil ? localised("Pause and start another meeting…", "Приостановить и начать другую встречу…") : localised("Switch or finish meeting…", "Переключить или завершить встречу…")
         var names = [String]()
-        if let active { names.append((active.isPaused ? "Paused · " : "Recording · ") + active.displayName) }
-        if let parked { names.append("Paused · " + parked.displayName) }
+        if let active { names.append((active.isPaused ? localised("Paused · ", "Пауза · ") : localised("Recording · ", "Запись · ")) + active.displayName) }
+        if let parked { names.append(localised("Paused · ", "Пауза · ") + parked.displayName) }
         meetingNames.stringValue = names.joined(separator: "\n")
         meetingNames.isHidden = names.isEmpty
         if active != nil { growToFitContent() }
@@ -65,7 +65,7 @@ final class StatusWindow {
         target: nil, action: nil)
     private let decisionLabel = NSTextField(labelWithString: "")
     weak var progress: MeetingUpdates?
-    private let immediate = NSButton(title: "Summarise now", target: nil, action: nil)
+    private let immediate = NSButton(title: localised("Summarise now", "Создать сводку"), target: nil, action: nil)
     private let nextUpdate = NSTextField(labelWithString: "")
 
     @objc private func summarise() { progress?.manual(); refreshProgress(paused: false) }
@@ -74,9 +74,9 @@ final class StatusWindow {
 
     func refreshProgress(paused: Bool) {
         immediate.isEnabled = progress != nil && !paused && progress?.busy != true
-        immediate.title = progress?.busy == true ? "Summarising…" :
-            (progress?.status.contains("Retry") == true ? "Retry" : "Summarise now")
-        let due = progress?.cadence.due.map { "Next " + MeetingUpdates.clock($0) } ?? ""
+        immediate.title = progress?.busy == true ? localised("Summarising…", "Составляю сводку…") :
+            (progress?.canRetry == true ? localised("Retry", "Повторить") : localised("Summarise now", "Создать сводку"))
+        let due = progress?.cadence.due.map { localised("Next ", "Следующая в ") + MeetingUpdates.clock($0) } ?? ""
         nextUpdate.stringValue = paused ? "" : [due, progress?.status ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -219,8 +219,8 @@ final class StatusWindow {
         immediate.action = #selector(summarise)
         immediate.isEnabled = false
         let controls = NSStackView(views: [immediate,
-            NSButton(title: "Interval…", target: self, action: #selector(configureUpdates)),
-            NSButton(title: "History", target: self, action: #selector(history))])
+            NSButton(title: localised("Interval…", "Интервал…"), target: self, action: #selector(configureUpdates)),
+            NSButton(title: localised("History", "История"), target: self, action: #selector(history))])
         nextUpdate.font = .systemFont(ofSize: 11)
         liveSection.setViews([liveHeader, controls, nextUpdate, liveScroll], in: .top)
         liveSection.orientation = .vertical

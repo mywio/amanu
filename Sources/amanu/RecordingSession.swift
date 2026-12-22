@@ -451,8 +451,8 @@ final class RecordingSession {
         isPaused = true
         pausedSince = Date()
         progress.tick(paused: true)
-        installLiveAudioSinks(mic: nil, system: nil)
         applyTrackMutes()
+        installLiveAudioSinks(mic: nil, system: nil)
     }
 
     func resume() {
