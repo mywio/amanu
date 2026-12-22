@@ -32,7 +32,7 @@ final class RecordingsWindow: NSObject {
     private let table = NSTableView()
     private let scroll = NSScrollView()
 
-    private let titleSearch = NSSearchField()
+    private let titleSearch = NSTextField()
     private let detailTitle = NSTextField(labelWithString: "")
     private let openingLabel = NSTextField(labelWithString: "")
     private let speakersStack = NSStackView()
@@ -216,11 +216,11 @@ final class RecordingsWindow: NSObject {
         rootPath.lineBreakMode = .byTruncatingMiddle
         rootPath.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         rootPath.toolTip = root.path
-        titleSearch.placeholderString = "Find meeting"
+        titleSearch.placeholderString = localised("Find meeting", "Найти встречу")
         titleSearch.target = self
         titleSearch.action = #selector(findMeeting)
         titleSearch.widthAnchor.constraint(equalToConstant: 155).isActive = true
-        let titles = NSButton(title: "Titles…", target: self, action: #selector(editTitle))
+        let titles = NSButton(title: localised("Titles…", "Названия…"), target: self, action: #selector(editTitle))
         let toolbar = NSStackView(views: [importButton, openRootButton, titles, titleSearch, NSView(), rootPath])
         toolbar.orientation = .horizontal
         toolbar.spacing = 8
@@ -393,11 +393,15 @@ final class RecordingsWindow: NSObject {
 
     @objc private func editTitle() {
         let alert = NSAlert()
-        alert.messageText = "Meeting titles"
+        alert.messageText = localised("Meeting titles", "Названия встреч")
         let mode = NSPopUpButton(frame: .zero, pullsDown: false)
-        mode.addItems(withTitles: ["Off", "Suggest only", "Automatically rename untitled meetings"])
+        mode.addItems(withTitles: [
+            localised("Off", "Выкл."),
+            localised("Suggest only", "Только предлагать"),
+            localised("Automatically rename untitled meetings", "Автоматически называть встречи без названия"),
+        ])
         mode.selectItem(at: MeetingTitle.mode.rawValue)
-        let stack = NSStackView(views: [NSTextField(labelWithString: "After each final summary"), mode])
+        let stack = NSStackView(views: [NSTextField(labelWithString: localised("After each final summary", "После составления итогового резюме")), mode])
         stack.orientation = .vertical
         stack.alignment = .leading
         let item = selected
@@ -406,18 +410,18 @@ final class RecordingsWindow: NSObject {
         let meta = item.flatMap { SessionState.read($0.dir) }
         let suggestion = meta?["suggested_title"] as? String
         let previous = meta?["previous_title"] as? String
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: localised("Save", "Сохранить"))
+        alert.addButton(withTitle: localised("Cancel", "Отмена"))
         if let item {
             stack.addArrangedSubview(field)
             field.widthAnchor.constraint(equalToConstant: 360).isActive = true
             if let suggestion {
                 stack.addArrangedSubview(NSTextField(wrappingLabelWithString: suggestion))
-                alert.addButton(withTitle: "Use suggestion")
+                alert.addButton(withTitle: localised("Use suggestion", "Принять предложение"))
             }
             if let previous {
-                stack.addArrangedSubview(NSTextField(labelWithString: "Previous: " + (previous.isEmpty ? item.name : previous)))
-                alert.addButton(withTitle: "Restore")
+                stack.addArrangedSubview(NSTextField(labelWithString: localised("Previous: ", "Прежнее название: ") + (previous.isEmpty ? item.name : previous)))
+                alert.addButton(withTitle: localised("Restore", "Восстановить"))
             }
         }
         stack.frame.size = stack.fittingSize
