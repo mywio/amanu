@@ -323,6 +323,7 @@ final class RecordingSession {
                 return "all"
             }(),
         ]
+        meta["title_source"] = title == nil ? "placeholder" : "calendar"
         if let title { meta["title"] = title }
         meta.merge(context.metaFields) { current, _ in current }
         if pausedFor > 0 { meta["paused_seconds"] = Int(pausedFor) }

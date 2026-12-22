@@ -68,14 +68,21 @@ enum Summarizer {
         for backend in backends {
             do {
                 log("summarizing with \(backend.name)")
+                let mode = MeetingTitle.mode
                 let markdown = try await produce(
-                    body: body, header: header, settings: settings, backend: backend
+                    body: body, header: header, settings: settings, backend: backend, titleMode: mode
                 )
-                let text = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
+                let result = MeetingTitle.split(markdown)
+                let text = mode == .off ? markdown.trimmingCharacters(in: .whitespacesAndNewlines) : result.body
                 guard !text.isEmpty else { throw LLMError.emptyResponse(backend.name) }
                 try Data((text + "\n").utf8).write(
                     to: dir.appendingPathComponent("summary.md"), options: .atomic
                 )
+                if MeetingTitle.mode != .off {
+                    do {
+                        try MeetingTitle.apply(result.title, mode: MeetingTitle.mode == .suggest && mode == .automatic ? .suggest : mode, in: dir)
+                    } catch { log("Could not save meeting title: \(error)") }
+                }
                 log("summary written by \(backend.name)")
                 SessionState.update(dir, with: [
                     SessionState.Key.summaryStatus: nil,
@@ -169,12 +176,13 @@ enum Summarizer {
         body: String,
         header: String,
         settings: Config.SummarySettings,
-        backend: LLMBackend
+        backend: LLMBackend, titleMode: MeetingTitle.Mode
     ) async throws -> String {
         let system = systemPrompt(language: settings.language)
+        let finalSystem = system + (titleMode == .off ? "" : MeetingTitle.instruction)
         let limit = min(maxCharsPerCall, backend.promptLimit ?? maxCharsPerCall)
         if body.count <= limit {
-            return try await backend.call(system, singlePassPrompt(
+            return try await backend.call(finalSystem, singlePassPrompt(
                 body: body, header: header, template: settings.template))
         }
 
@@ -187,7 +195,7 @@ enum Summarizer {
             ))
         }
         return try await backend.call(
-            system,
+            finalSystem,
             "\(header)\n\(mergeInstructions)\n\(settings.template)\n\n---\n"
                 + notes.joined(separator: "\n\n---\n\n")
         )
