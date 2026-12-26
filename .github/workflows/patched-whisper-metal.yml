@@ -9,6 +9,7 @@ on:
       - 'scripts/build-patched-whisper-xcframework.sh'
       - 'scripts/test-whisper-metal-teardown.sh'
       - 'scripts/tests/test_whisper_metal_patch.py'
+      - 'scripts/tests/test_whisper_metal_smoke.py'
       - 'scripts/tests/whisper_metal_teardown.c'
       - 'Sources/amanu/Transcription/WhisperEngine.swift'
       - 'Sources/amanu/Amanu.swift'
@@ -34,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Source teardown regression tests
-        run: python3 -m unittest discover -s scripts/tests -p 'test_whisper_metal_patch.py'
+        run: python3 -m unittest discover -s scripts/tests -p 'test_whisper_metal_*.py'
       - name: Apply backport to exact upstream commit and reject leftover assertion
         run: |
           SRC="$RUNNER_TEMP/ggml-metal-device.m"
@@ -70,10 +71,11 @@ jobs:
           archive=whisper-b5130-metal-teardown-p2-xcframework.zip
           shasum -a 256 -c SHA256SUMS
           test "$(swift package compute-checksum "$archive")" = "$(cat swift-package-checksum.txt)"
-          bash "$GITHUB_WORKSPACE/scripts/test-whisper-metal-teardown.sh" "$PWD/$archive" 2>&1 | tee teardown.log
+          bash "$GITHUB_WORKSPACE/scripts/test-whisper-metal-teardown.sh" --allow-paravirtual-smoke "$PWD/$archive" 2>&1 | tee teardown.log
+          grep '^VALIDATION:' teardown.log | tee validation-status.txt >> "$GITHUB_STEP_SUMMARY"
           shasum -a 256 -c SHA256SUMS
           printf '%s\n' "$GITHUB_SHA" > source-revision.txt
-      - name: Archive validated candidate and evidence
+      - name: Archive candidate and validation status
         uses: actions/upload-artifact@v4
         with:
           name: whisper-b5130-metal-teardown-p2
