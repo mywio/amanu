@@ -56,7 +56,7 @@ compiles a standalone process against the **new** framework. It runs with
   exit without the old fatal assertion.
 
 The native check requires macOS 15 or later on Apple Silicon with a
-Metal device. It fails if residency is unavailable, the clean case leaves a
+Metal device. By default it fails if residency is unavailable, the clean case leaves a
 set registered in the log, or a rebuilt candidate fails to report a nonzero
 set count in the leaked case. The pinned p1 app binary omits the debug count.
 For that bundle the check verifies residency collection creation, enabled
@@ -90,3 +90,42 @@ With the patched framework linked into the app:
 
 Do not merge the dependency upgrade solely because the unit tests are green:
 the crash is a native process-exit behavior.
+
+### Reviewing a p2 candidate
+
+The candidate workflow verifies SHA-256 and the SwiftPM checksum, runs
+both native processes and rechecks SHA-256 before upload. Review
+`validation-status.txt` and `teardown.log` alongside the checksums and
+`source-revision.txt` (the tested merge commit for PRs).
+
+Each process probes the default Metal device directly with the same
+one-buffer descriptor as ggml. The log includes the GPU name, whether
+Metal returned a set, and any NSError. The probe releases its own set
+before ggml starts. A successful probe alone cannot prove ggml registered
+or drained the leaked buffer.
+
+- **Positive residency count** means the leaked process reported at least
+  one set at teardown and exited successfully. The clean process must
+  report none. This is the default requirement for p2.
+- **PARAVIRTUAL SMOKE ONLY** means both processes exited normally with
+  residency enabled and collection creation logged, but leak wind-down
+  remains unverified. The hosted macos-15 job explicitly opts in with
+  `--allow-paravirtual-smoke`. Both processes must identify the Apple
+  Paravirtual device in the probe and ggml and return a nil set in the
+  probe. A physical GPU, a successful set creation or missing probe
+  evidence cannot use this exception.
+
+Before publishing or pinning a smoke-only build, download the exact
+artifact and run the following from its extracted directory on physical
+Apple Silicon with macOS 15 or later. Substitute the repository path.
+
+```bash
+set -eo pipefail
+shasum -a 256 -c SHA256SUMS
+bash /path/to/amanu/scripts/test-whisper-metal-teardown.sh \
+  "$PWD/whisper-b5130-metal-teardown-p2-xcframework.zip" 2>&1 | tee hardware-teardown.log
+```
+
+Keep the passing hardware log with the original artifact. Do not pass
+the smoke flag for release verification. A missing count after a non-nil
+probe requires investigation of registration and destructor logging.

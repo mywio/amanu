@@ -55,6 +55,22 @@ class MetalTeardownPatchTests(unittest.TestCase):
         self.assertIn("#if defined(GGML_METAL_HAS_RESIDENCY_SETS)", function)
         self.assertIn("@available(macOS 15.0", function)
 
+    def test_native_candidate_evidence_precedes_upload(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/patched-whisper-metal.yml").read_text()
+        native = workflow.index("bash \"$GITHUB_WORKSPACE/scripts/test-whisper-metal-teardown.sh")
+        upload = workflow.index("uses: actions/upload-artifact")
+        self.assertLess(workflow.index("set -euo pipefail"), native)
+        self.assertLess(workflow.index("swift package compute-checksum"), native)
+        self.assertIn("shasum -a 256 -c SHA256SUMS", workflow[native:upload])
+        self.assertIn("tee teardown.log", workflow[native:upload])
+        self.assertIn("source-revision.txt", workflow[native:upload])
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertNotIn("if: always()", workflow)
+        harness = (root / "scripts/tests/whisper_metal_teardown.c").read_text()
+        self.assertIn("__arm64__", harness)
+        self.assertIn("__builtin_available(macOS 15.0", harness)
+
     def test_idempotent(self):
         once = module.patch_source(self.source)
         self.assertEqual(module.patch_source(once), once)

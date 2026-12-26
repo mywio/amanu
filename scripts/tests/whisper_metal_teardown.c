@@ -5,6 +5,9 @@
 // device destructor, crashes with SIGABRT, and fails the test. Patched ggml
 // winds down the residency set and exits normally. There is no speech model
 // download, microphone access, or external service.
+// Compiled as Objective-C by test-whisper-metal-teardown.sh.
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #include "ggml.h"
 #include "ggml-backend.h"
 #include "ggml-metal.h"
@@ -16,10 +19,38 @@ static void report(enum ggml_log_level level, const char *text, void *context) {
     (void)level;
     (void)context;
     fputs(text, stderr);
+    fflush(stderr);
 }
 
 int main(int argc, char **argv) {
-    ggml_log_set(report, NULL);
+#if !defined(__arm64__) || !defined(__APPLE__)
+    fputs("FAIL: native Apple Silicon required\n", stderr);
+    return 77;
+#else
+    if (__builtin_available(macOS 15.0, *)) {
+        @autoreleasepool {
+            id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+            if (!device) {
+                fputs("FAIL: MTLCreateSystemDefaultDevice returned nil\n", stderr);
+                return 77;
+            }
+            // Match ggml_metal_buffer_rset_init for one small allocation.
+            MTLResidencySetDescriptor *desc = [MTLResidencySetDescriptor new];
+            desc.label = @"ggml_metal";
+            desc.initialCapacity = 1;
+            NSError *error = nil;
+            id<MTLResidencySet> set = [device newResidencySetWithDescriptor:desc error:&error];
+            fprintf(stderr, "METAL_PROBE device=%s\n", device.name.UTF8String);
+            fprintf(stderr, "METAL_PROBE residency_set=%s\n", set ? "created" : "nil");
+            fprintf(stderr, "METAL_PROBE NSError=%s\n", error ? error.description.UTF8String : "nil");
+            fflush(stderr);
+        }
+        ggml_log_set(report, NULL);
+    } else {
+        fputs("FAIL: macOS 15 or newer required\n", stderr);
+        return 77;
+    }
+#endif
     ggml_backend_t backend = ggml_backend_metal_init();
     if (!backend) {
         fprintf(stderr, "FAIL: no Metal device on this CI runner\n");
